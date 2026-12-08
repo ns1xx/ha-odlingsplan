@@ -9,6 +9,10 @@ En odlingsplan och kalender för trädgården, direkt i Home Assistant.
 - **Inköp**: var du köper fröer/plantor och om de ska köpas, är köpta eller inte behövs.
 - **Vattningsschema**: vattna var X dag, med "Vattnat"-knapp och påminnelser.
 - **Bilder** per planta, sparade med datum i `/media/odlingsplan/<planta>/`, och en knapp som gör en **timelapse** (mp4).
+- **Säsonger**: varje planta hör till ett år. Byt år överst, och tryck "Odla igen <nästa år>" för att planera samma planta nästa säsong.
+- **Mängd och skörd**: hur mycket du odlar (t.ex. 12 plantor, 3 m², 2 rader) och hur mycket du skördade (t.ex. 4,5 kg).
+- **Historik**: tabell per år med vad som odlades var, hur mycket och total skörd.
+- **Karta**: ladda upp en flyg- eller satellitbild av tomten, rita ut odlingsplatserna och se vad som odlas var, år för år. Klicka på ett område för att se plantorna där, tidigare års odlingar (bra för växtföljd) och lägga till en ny planta på platsen.
 - **Sidopanel** "Odlingsplan" och ett **kort** (`custom:odlingsplan-card`) för dina dashboards.
 
 ### Entiteter som skapas
@@ -63,6 +67,15 @@ tab: plants   # eller water, buy, settings
 
 Kortet laddas automatiskt. Om det inte syns direkt: ladda om sidan (rensa cache i appen).
 
+## Rita ut odlingsplatser på kartan
+
+1. Öppna fliken **Karta** och tryck **Skapa karta**.
+2. Tryck **Ladda upp bild** och välj din satellitbild (jpg, png eller webp).
+3. Tryck **Rita odlingsplats**, klicka ut hörnen runt en bädd och tryck **Klar**.
+4. Skriv platsens namn, t.ex. "Pallkrage 1", och tryck **Spara**.
+
+Plantor kopplas till ett område genom fältet **Plats**, så använd samma namn. Du kan ha flera kartor, t.ex. en för tomten och en för växthuset.
+
 ## Exempel: automationer
 
 Påminnelse varje morgon om det finns något att vattna:
@@ -105,7 +118,7 @@ actions:
 ## Data
 
 - Plantor och inställningar: `/config/.storage/odlingsplan` (följer med i Home Assistants backup).
-- Bilder och timelapse-filmer: `/media/odlingsplan/`. Kontrollera att media-mappen ingår i din backup.
+- Bilder och timelapse-filmer: `/media/odlingsplan/`, kartbilder i `/media/odlingsplan/_kartor/`. Kontrollera att media-mappen ingår i din backup.
 
 ## Utveckling
 

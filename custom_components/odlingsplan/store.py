@@ -34,7 +34,29 @@ DATE_FIELDS = (
     "expected_harvest_date",
     "last_watered",
 )
-TEXT_FIELDS = ("name", "variety", "category", "location", "shop", "notes")
+TEXT_FIELDS = (
+    "name",
+    "variety",
+    "category",
+    "location",
+    "shop",
+    "notes",
+    "quantity_unit",
+    "harvest_unit",
+)
+NUMBER_FIELDS = ("quantity", "harvest_amount")
+COPY_FIELDS = (
+    "name",
+    "variety",
+    "category",
+    "location",
+    "self_pollinating",
+    "shop",
+    "watering_interval_days",
+    "quantity",
+    "quantity_unit",
+    "harvest_unit",
+)
 
 
 def parse_date(value: Any) -> date | None:
@@ -68,6 +90,11 @@ def new_plant(data: dict[str, Any]) -> dict[str, Any]:
         "watering_interval_days": None,
         "last_watered": None,
         "notes": "",
+        "year": dt_util.now().year,
+        "quantity": None,
+        "quantity_unit": "st",
+        "harvest_amount": None,
+        "harvest_unit": "kg",
         "photos": [],
         "created": dt_util.now().isoformat(),
     }
@@ -95,11 +122,35 @@ def clean_plant_input(data: dict[str, Any]) -> dict[str, Any]:
         except (TypeError, ValueError):
             interval = None
         out["watering_interval_days"] = interval if interval and interval > 0 else None
+    for key in NUMBER_FIELDS:
+        if key in data:
+            try:
+                number = float(data[key]) if data[key] not in (None, "") else None
+            except (TypeError, ValueError):
+                number = None
+            if number is not None and number.is_integer():
+                number = int(number)
+            out[key] = number if number is None or number >= 0 else None
+    if "year" in data:
+        try:
+            year = int(data["year"])
+        except (TypeError, ValueError):
+            year = None
+        if year and 1900 < year < 3000:
+            out["year"] = year
     if data.get("status") in STATUSES:
         out["status"] = data["status"]
     if data.get("purchase_status") in PURCHASE_STATUSES:
         out["purchase_status"] = data["purchase_status"]
     return out
+
+
+def guess_year(plant: dict[str, Any]) -> int:
+    """Pick a season for plants saved before seasons existed."""
+    for key in ("sown_date", "planted_date", "planned_sow_date", "created"):
+        if parsed := parse_date(plant.get(key)):
+            return parsed.year
+    return dt_util.now().year
 
 
 def next_watering(plant: dict[str, Any]) -> date | None:
@@ -132,6 +183,13 @@ class OdlingsplanStore:
         """Load data from disk."""
         data = await self._store.async_load() or {}
         self.plants = {p["id"]: p for p in data.get("plants", [])}
+        for plant in self.plants.values():
+            plant.setdefault("year", guess_year(plant))
+            plant.setdefault("quantity", None)
+            plant.setdefault("quantity_unit", "st")
+            plant.setdefault("harvest_amount", None)
+            plant.setdefault("harvest_unit", "kg")
+        self.maps: list[dict[str, Any]] = data.get("maps", [])
         self.settings = data.get("settings") or {
             "categories": list(DEFAULT_CATEGORIES),
             "locations": list(DEFAULT_LOCATIONS),
@@ -139,7 +197,11 @@ class OdlingsplanStore:
         }
 
     def _data(self) -> dict[str, Any]:
-        return {"plants": list(self.plants.values()), "settings": self.settings}
+        return {
+            "plants": list(self.plants.values()),
+            "settings": self.settings,
+            "maps": self.maps,
+        }
 
     @callback
     def async_add_listener(self, listener: Callable[[], None]) -> Callable[[], None]:
@@ -170,7 +232,7 @@ class OdlingsplanStore:
             nxt = next_watering(plant)
             plants.append({**plant, "next_watering": nxt.isoformat() if nxt else None})
         plants.sort(key=lambda p: (p.get("category") or "~", p.get("name", "").lower()))
-        return {"plants": plants, "settings": self.settings}
+        return {"plants": plants, "settings": self.settings, "maps": self.maps}
 
     def find(self, key: str) -> dict[str, Any] | None:
         """Find a plant by id or (case insensitive) name."""
@@ -202,6 +264,77 @@ class OdlingsplanStore:
         self._remember_choices(plant)
         await self._async_changed()
         return plant
+
+    async def async_copy(self, plant_id: str, year: int) -> dict[str, Any]:
+        """Plan the same plant again for another season."""
+        source = self.plants[plant_id]
+        data = {key: source.get(key) for key in COPY_FIELDS}
+        data["year"] = year
+        data["status"] = STATUS_PLANNED
+        data["purchase_status"] = PURCHASE_TO_BUY
+        old = parse_date(source.get("planned_sow_date")) or parse_date(
+            source.get("sown_date")
+        )
+        if old is not None:
+            try:
+                data["planned_sow_date"] = old.replace(year=old.year + year - source["year"])
+            except ValueError:  # 29 February
+                data["planned_sow_date"] = old.replace(
+                    year=old.year + year - source["year"], day=28
+                )
+        return await self.async_create(data)
+
+    # ----------------------------------------------------------- maps
+
+    def get_map(self, map_id: str) -> dict[str, Any] | None:
+        """Return a map by id."""
+        return next((m for m in self.maps if m["id"] == map_id), None)
+
+    async def async_save_map(self, map_id: str | None, data: dict[str, Any]) -> dict[str, Any]:
+        """Create a map or update its name and areas."""
+        if map_id:
+            garden_map = self.get_map(map_id)
+            if garden_map is None:
+                raise KeyError(map_id)
+        else:
+            garden_map = {"id": uuid.uuid4().hex[:12], "name": "", "image": None, "areas": []}
+            self.maps.append(garden_map)
+        if "name" in data:
+            garden_map["name"] = str(data["name"] or "").strip() or "Karta"
+        if "areas" in data:
+            areas = []
+            for area in data["areas"]:
+                points = [
+                    [min(max(float(x), 0.0), 1.0), min(max(float(y), 0.0), 1.0)]
+                    for x, y in area.get("points", [])
+                ]
+                location = str(area.get("location") or "").strip()
+                if len(points) < 3 or not location:
+                    continue
+                areas.append(
+                    {
+                        "id": area.get("id") or uuid.uuid4().hex[:8],
+                        "location": location,
+                        "points": points,
+                    }
+                )
+                if location not in self.settings.setdefault("locations", []):
+                    self.settings["locations"].append(location)
+            garden_map["areas"] = areas
+        await self._async_changed()
+        return garden_map
+
+    async def async_set_map_image(self, map_id: str, image: str) -> None:
+        """Set the background image of a map."""
+        self.get_map(map_id)["image"] = image
+        await self._async_changed()
+
+    async def async_delete_map(self, map_id: str) -> dict[str, Any]:
+        """Delete a map."""
+        garden_map = self.get_map(map_id)
+        self.maps.remove(garden_map)
+        await self._async_changed()
+        return garden_map
 
     async def async_delete(self, plant_id: str) -> dict[str, Any]:
         """Delete a plant. Photos on disk are kept."""

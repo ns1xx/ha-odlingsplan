@@ -1,6 +1,6 @@
 /* Odlingsplan: card and sidebar panel for Home Assistant. No build step needed. */
 
-const VERSION = "0.1.0";
+const VERSION = "0.2.0";
 
 const STATUS = {
   planned: "Planerad",
@@ -15,9 +15,22 @@ const PURCHASE = {
 };
 const TABS = {
   plants: "Plantor",
+  map: "Karta",
   water: "Vattna",
   buy: "Inköp",
+  history: "Historik",
   settings: "Inställningar",
+};
+const QTY_UNITS = ["st", "plantor", "m²", "m", "rader", "frön"];
+const HARVEST_UNITS = ["kg", "g", "st", "liter", "knippen"];
+const thisYear = () => new Date().getFullYear();
+const num = (v) => (v === null || v === undefined || v === "" ? "" : String(v).replace(".", ","));
+const qtyText = (p) => (p.quantity != null ? `${num(p.quantity)} ${p.quantity_unit || ""}`.trim() : "");
+const harvestText = (p) => (p.harvest_amount != null ? `${num(p.harvest_amount)} ${p.harvest_unit || ""}`.trim() : "");
+const colorFor = (name) => {
+  let h = 0;
+  for (const c of String(name)) h = (h * 31 + c.charCodeAt(0)) % 360;
+  return `hsl(${h}, 70%, 50%)`;
 };
 
 const esc = (v) =>
@@ -69,10 +82,10 @@ const STYLE = `
   input, select, textarea { font: inherit; padding: 8px; border-radius: 6px; border: 1px solid var(--divider-color);
     background: var(--card-background-color, #fff); color: var(--primary-text-color); box-sizing: border-box; min-width: 0; }
   textarea { width: 100%; resize: vertical; }
-  button.btn { font: inherit; cursor: pointer; border-radius: 18px; padding: 6px 14px; border: 1px solid var(--primary-color);
+  .btn { font: inherit; cursor: pointer; border-radius: 18px; padding: 6px 14px; border: 1px solid var(--primary-color);
     background: none; color: var(--primary-color); white-space: nowrap; }
-  button.btn.primary { background: var(--primary-color); color: var(--text-primary-color, #fff); }
-  button.btn.danger { border-color: var(--error-color); color: var(--error-color); }
+  .btn.primary { background: var(--primary-color); color: var(--text-primary-color, #fff); }
+  .btn.danger { border-color: var(--error-color); color: var(--error-color); }
   button.icon { background: none; border: none; cursor: pointer; font-size: 20px; padding: 4px 6px; line-height: 1; border-radius: 50%; }
   button.icon:hover { background: var(--secondary-background-color); }
   .group { margin: 16px 0 6px; font-weight: 500; color: var(--secondary-text-color); text-transform: uppercase; font-size: 12px; letter-spacing: .05em; }
@@ -110,6 +123,24 @@ const STYLE = `
   .shop-item input { width: 20px; height: 20px; }
   .done { text-decoration: line-through; color: var(--secondary-text-color); }
   .error { color: var(--error-color); margin: 8px 0; }
+  .yearbar { display: flex; align-items: center; gap: 8px; margin-bottom: 8px; }
+  .yearbar select { flex: none; }
+  table { width: 100%; border-collapse: collapse; font-size: 14px; table-layout: fixed; }
+  th:first-child { width: 32%; } th:last-child { width: 44px; }
+  .btn[disabled] { opacity: .4; cursor: default; }
+  th, td { text-align: left; padding: 6px 8px; border-bottom: 1px solid var(--divider-color); vertical-align: top; }
+  th { color: var(--secondary-text-color); font-weight: 500; }
+  .map-wrap { position: relative; user-select: none; border-radius: 8px; overflow: hidden; background: var(--secondary-background-color); }
+  .map-wrap img { width: 100%; display: block; }
+  .map-wrap svg { position: absolute; inset: 0; width: 100%; height: 100%; }
+  .map-wrap polygon { stroke-width: 2; vector-effect: non-scaling-stroke; cursor: pointer; }
+  .map-wrap.drawing, .map-wrap.drawing polygon { cursor: crosshair; }
+  .map-label { position: absolute; transform: translate(-50%, -50%); background: rgba(0,0,0,.6); color: #fff;
+    font-size: 12px; padding: 3px 6px; border-radius: 6px; pointer-events: none; max-width: 40%; text-align: center; line-height: 1.3; }
+  .map-label b { display: block; font-size: 13px; }
+  .map-empty { padding: 40px 16px; text-align: center; color: var(--secondary-text-color); }
+  .area-panel { margin-top: 12px; padding: 12px; border-radius: 10px; background: var(--secondary-background-color); }
+  .inline { display: flex; gap: 8px; flex-wrap: wrap; align-items: center; margin: 8px 0; }
   .settings label { display: block; margin-bottom: 12px; color: var(--secondary-text-color); font-size: 13px; }
 `;
 
@@ -124,6 +155,10 @@ class OdlingsplanCard extends HTMLElement {
     this._modal = null; // {type:"edit"|"photos"|"view", ...}
     this._signed = {};
     this._busy = false;
+    this._year = thisYear();
+    this._mapId = null;
+    this._area = null; // selected area id on the map
+    this._draw = null; // {points: [], location: "", step: "points"|"name"}
   }
 
   static getStubConfig() {
@@ -252,6 +287,7 @@ class OdlingsplanCard extends HTMLElement {
             }</button>`
         )
         .join("")}</div>
+      ${["plants", "map"].includes(this._tab) ? this._yearBar() : ""}
       <div id="content">${this._renderTab()}</div>`;
     this._fillImages(main);
     const q = main.querySelector("#q");
@@ -262,6 +298,18 @@ class OdlingsplanCard extends HTMLElement {
     }
   }
 
+  _years() {
+    const years = new Set([thisYear(), thisYear() + 1, ...this._data.plants.map((p) => p.year).filter(Boolean)]);
+    return [...years].sort((a, b) => b - a);
+  }
+
+  _yearBar() {
+    return `<div class="yearbar">Säsong
+      <select data-action="year">${this._years()
+        .map((y) => `<option value="${y}" ${y === this._year ? "selected" : ""}>${y}</option>`)
+        .join("")}</select></div>`;
+  }
+
   _renderTab() {
     switch (this._tab) {
       case "water":
@@ -270,6 +318,10 @@ class OdlingsplanCard extends HTMLElement {
         return this._renderBuy();
       case "settings":
         return this._renderSettings();
+      case "history":
+        return this._renderHistory();
+      case "map":
+        return this._renderMap();
       default:
         return this._renderPlants();
     }
@@ -286,7 +338,8 @@ class OdlingsplanCard extends HTMLElement {
     const f = this._filter;
     const s = this._data.settings;
     const used = (key) => [...new Set(this._data.plants.map((p) => p[key]).filter(Boolean))].sort();
-    const plants = this._data.plants.filter((p) => {
+    const yearPlants = this._data.plants.filter((p) => p.year === this._year);
+    const plants = yearPlants.filter((p) => {
       if (f.category && p.category !== f.category) return false;
       if (f.status && p.status !== f.status) return false;
       if (f.location && p.location !== f.location) return false;
@@ -297,7 +350,7 @@ class OdlingsplanCard extends HTMLElement {
       return true;
     });
     let html = `
-      <div class="row"><span>${this._data.plants.length} plantor</span>
+      <div class="row"><span>${yearPlants.length} plantor ${this._year}</span>
         <button class="btn primary" data-action="new">+ Lägg till</button></div>
       <div class="filters">
         <input id="q" type="search" placeholder="Sök…" value="${esc(f.q)}">
@@ -308,7 +361,7 @@ class OdlingsplanCard extends HTMLElement {
           .join("")}<option value="" ${f.status ? "" : "selected"}>Alla statusar</option></select>
       </div>`;
     if (!plants.length) {
-      return html + `<div class="empty">${this._data.plants.length ? "Inga plantor matchar filtret." : "Inga plantor än. Tryck på Lägg till för att börja."}</div>`;
+      return html + `<div class="empty">${yearPlants.length ? "Inga plantor matchar filtret." : `Inga plantor för ${this._year} än. Tryck på Lägg till för att börja.`}</div>`;
     }
     let group = null;
     for (const p of plants) {
@@ -333,6 +386,8 @@ class OdlingsplanCard extends HTMLElement {
       p.self_pollinating === false ? `<span class="chip">🐝 Behöver pollinering</span>` : "",
       p.purchase_status === "to_buy" ? `<span class="chip warn">🛒 Ska köpas${p.shop ? " · " + esc(p.shop) : ""}</span>` : "",
       p.purchase_status === "bought" ? `<span class="chip ok">Köpt</span>` : "",
+      qtyText(p) ? `<span class="chip">${esc(qtyText(p))}</span>` : "",
+      harvestText(p) ? `<span class="chip ok">Skörd ${esc(harvestText(p))}</span>` : "",
       p.status === "planned" && p.planned_sow_date ? `<span class="chip">Så ${fmtDate(p.planned_sow_date)}</span>` : "",
       wt ? `<span class="chip ${n <= 0 ? "warn" : ""}">💧 ${wt}</span>` : "",
     ].join("");
@@ -412,6 +467,133 @@ class OdlingsplanCard extends HTMLElement {
     </div>`;
   }
 
+  _renderHistory() {
+    const years = [...new Set(this._data.plants.map((p) => p.year))].sort((a, b) => b - a);
+    if (!years.length) return `<div class="empty">Ingen historik än.</div>`;
+    return years
+      .map((y) => {
+        const plants = this._data.plants
+          .filter((p) => p.year === y)
+          .sort((a, b) => (a.location || "~").localeCompare(b.location || "~") || a.name.localeCompare(b.name));
+        const totals = {};
+        for (const p of plants) {
+          if (p.harvest_amount != null) totals[p.harvest_unit || ""] = (totals[p.harvest_unit || ""] || 0) + p.harvest_amount;
+        }
+        const totalText = Object.entries(totals)
+          .map(([u, v]) => `${num(Math.round(v * 100) / 100)} ${u}`)
+          .join(", ");
+        return `<div class="group">${y} · ${plants.length} plantor${totalText ? ` · skörd ${esc(totalText)}` : ""}</div>
+          <table><thead><tr><th>Planta</th><th>Plats</th><th>Mängd</th><th>Skörd</th><th>Status</th><th></th></tr></thead><tbody>
+          ${plants
+            .map(
+              (p) => `<tr><td>${esc(p.name)} ${p.variety ? `<span class="variety">${esc(p.variety)}</span>` : ""}</td>
+              <td>${esc(p.location)}</td><td>${esc(qtyText(p))}</td><td>${esc(harvestText(p))}</td>
+              <td>${STATUS[p.status] || ""}</td>
+              <td><button class="icon" title="Redigera" data-action="edit" data-id="${p.id}">✏️</button></td></tr>`
+            )
+            .join("")}</tbody></table>`;
+      })
+      .join("");
+  }
+
+  // ------------------------------------------------------------ map
+
+  _currentMap() {
+    const maps = this._data.maps || [];
+    return maps.find((m) => m.id === this._mapId) || maps[0] || null;
+  }
+
+  _renderMap() {
+    const maps = this._data.maps || [];
+    const m = this._currentMap();
+    if (!m) {
+      return `<div class="map-empty">Ladda upp en flygbild eller satellitbild över tomten och rita ut dina odlingsplatser.
+        <div class="inline" style="justify-content:center"><input id="map-name" placeholder="Namn, t.ex. Tomten" value="Tomten">
+        <button class="btn primary" data-action="map-create">Skapa karta</button></div></div>`;
+    }
+    const d = this._draw;
+    const yearPlants = this._data.plants.filter((p) => p.year === this._year);
+    const atLocation = (loc) => yearPlants.filter((p) => p.location === loc);
+    const toolbar = d
+      ? d.step === "name"
+        ? `<div class="inline"><b>Vilken odlingsplats är det?</b>
+            <input id="draw-location" list="dl-map-loc" value="${esc(d.location)}" placeholder="t.ex. Pallkrage 1">
+            <datalist id="dl-map-loc">${(this._data.settings.locations || []).map((l) => `<option value="${esc(l)}">`).join("")}</datalist>
+            <button class="btn primary" data-action="draw-save">Spara</button>
+            <button class="btn" data-action="draw-cancel">Avbryt</button></div>`
+        : `<div class="inline"><b>Klicka runt odlingsplatsen på bilden (${d.points.length} punkter).</b>
+            <button class="btn primary" data-action="draw-done" ${d.points.length < 3 ? "disabled" : ""}>Klar</button>
+            <button class="btn" data-action="draw-undo" ${d.points.length ? "" : "disabled"}>Ångra punkt</button>
+            <button class="btn" data-action="draw-cancel">Avbryt</button></div>`
+      : `<div class="inline">
+          ${maps.length > 1 ? `<select data-action="map-select">${maps.map((x) => `<option value="${x.id}" ${x.id === m.id ? "selected" : ""}>${esc(x.name)}</option>`).join("")}</select>` : `<b>${esc(m.name)}</b>`}
+          <span class="spacer" style="flex:1"></span>
+          ${m.image ? `<button class="btn primary" data-action="draw-start">✏️ Rita odlingsplats</button>` : ""}
+          <label class="btn">🛰️ ${m.image ? "Byt bild" : "Ladda upp bild"}<input type="file" accept="image/jpeg,image/png,image/webp" data-action="map-upload" data-id="${m.id}" hidden></label>
+          <button class="btn" data-action="map-new">+ Ny karta</button>
+          <button class="btn danger" data-action="map-delete" data-id="${m.id}">Ta bort karta</button>
+        </div>`;
+    if (!m.image) {
+      return toolbar + `<div class="map-empty">Ingen bild än. Tryck på "Ladda upp bild" och välj din satellitbild.</div>`;
+    }
+    const polys = m.areas
+      .map((a) => {
+        const c = colorFor(a.location);
+        const sel = a.id === this._area;
+        return `<polygon data-action="area" data-area="${a.id}" points="${a.points.map((pt) => pt.join(",")).join(" ")}"
+          fill="${c}" fill-opacity="${sel ? 0.55 : 0.3}" stroke="${sel ? "#fff" : c}"></polygon>`;
+      })
+      .join("");
+    const drawing = d && d.points.length
+      ? `<polyline points="${d.points.map((pt) => pt.join(",")).join(" ")}${d.step === "name" ? " " + d.points[0].join(",") : ""}"
+          fill="rgba(255,255,255,.25)" stroke="#fff" stroke-width="2" vector-effect="non-scaling-stroke" stroke-dasharray="4 3"></polyline>
+         ${d.points.map((pt) => `<circle cx="${pt[0]}" cy="${pt[1]}" r="0.006" fill="#fff"></circle>`).join("")}`
+      : "";
+    const labels = m.areas
+      .map((a) => {
+        const cx = a.points.reduce((t, pt) => t + pt[0], 0) / a.points.length;
+        const cy = a.points.reduce((t, pt) => t + pt[1], 0) / a.points.length;
+        const plants = atLocation(a.location);
+        const list = plants.slice(0, 4).map((p) => esc(p.name + (qtyText(p) ? " " + qtyText(p) : ""))).join("<br>");
+        const more = plants.length > 4 ? `<br>+${plants.length - 4} till` : "";
+        return `<div class="map-label" style="left:${cx * 100}%;top:${cy * 100}%"><b>${esc(a.location)}</b>${list}${more}</div>`;
+      })
+      .join("");
+    const area = !d && m.areas.find((a) => a.id === this._area);
+    let panel = "";
+    if (area) {
+      const plants = atLocation(area.location);
+      const earlier = this._data.plants
+        .filter((p) => p.location === area.location && p.year < this._year)
+        .sort((a, b) => b.year - a.year);
+      panel = `<div class="area-panel">
+        <div class="row"><b>${esc(area.location)} · ${this._year}</b>
+          <span><button class="btn" data-action="new" data-location="${esc(area.location)}">+ Planta här</button>
+          <button class="btn danger" data-action="area-delete" data-area="${area.id}">Ta bort område</button></span></div>
+        ${plants.length ? plants.map((p) => this._plantRow(p)).join("") : `<div class="variety">Inget planerat här ${this._year}.</div>`}
+        ${earlier.length ? `<div class="group">Tidigare år</div>${earlier
+          .map((p) => `<div>${p.year}: ${esc(p.name)}${p.variety ? " " + esc(p.variety) : ""}${qtyText(p) ? " · " + esc(qtyText(p)) : ""}${harvestText(p) ? " · skörd " + esc(harvestText(p)) : ""}</div>`)
+          .join("")}` : ""}
+      </div>`;
+    }
+    const unplaced = [...new Set(yearPlants.map((p) => p.location).filter(Boolean))].filter(
+      (loc) => !m.areas.some((a) => a.location === loc)
+    );
+    return `${toolbar}
+      <div class="map-wrap ${d && d.step === "points" ? "drawing" : ""}" data-action="map-click">
+        <img data-src="${esc(m.image)}" alt="Karta" draggable="false">
+        <svg viewBox="0 0 1 1" preserveAspectRatio="none">${polys}${drawing}</svg>
+        ${d ? "" : labels}
+      </div>
+      ${!d && !m.areas.length ? `<div class="variety" style="margin-top:8px">Tryck på "Rita odlingsplats" och klicka ut hörnen på en bädd.</div>` : ""}
+      ${!d && unplaced.length ? `<div class="variety" style="margin-top:8px">Platser utan område på kartan: ${unplaced.map(esc).join(", ")}</div>` : ""}
+      ${panel}`;
+  }
+
+  async _saveAreas(m, areas) {
+    await this._ws({ type: "odlingsplan/map/save", map_id: m.id, map: { areas } });
+  }
+
   // ------------------------------------------------------------ modals
 
   _openModal(modal) {
@@ -468,6 +650,14 @@ class OdlingsplanCard extends HTMLElement {
         ${date("sown_date", "Sådd")}
         ${date("planted_date", "Utplanterad")}
         ${date("expected_harvest_date", "Förväntad skörd")}
+        <h3>Mängd och skörd</h3>
+        <label>Säsong (år)<input type="number" name="year" min="1900" max="3000" value="${esc(p.year ?? this._year)}" required></label>
+        <span></span>
+        <label>Mängd<input type="number" step="any" min="0" name="quantity" value="${esc(p.quantity ?? "")}" placeholder="t.ex. 12"></label>
+        <label>Enhet<input name="quantity_unit" list="dl-qty" value="${esc(p.quantity_unit ?? "st")}"></label>
+        <label>Skörd<input type="number" step="any" min="0" name="harvest_amount" value="${esc(p.harvest_amount ?? "")}" placeholder="t.ex. 4,5"></label>
+        <label>Enhet<input name="harvest_unit" list="dl-harvest" value="${esc(p.harvest_unit ?? "kg")}"></label>
+        ${dl("dl-qty", QTY_UNITS)}${dl("dl-harvest", HARVEST_UNITS)}
         <h3>Vattning</h3>
         <label>Vattna var … dag<input type="number" min="1" max="60" name="watering_interval_days" value="${esc(p.watering_interval_days ?? "")}" placeholder="t.ex. 3"></label>
         ${date("last_watered", "Senast vattnad")}
@@ -476,7 +666,8 @@ class OdlingsplanCard extends HTMLElement {
       </form>
       <div class="error" id="form-error"></div>
       <div class="footer">
-        ${p.id ? `<button class="btn danger" data-action="delete" data-id="${p.id}">Ta bort</button>` : ""}
+        ${p.id ? `<button class="btn danger" data-action="delete" data-id="${p.id}">Ta bort</button>
+          <button class="btn" data-action="copy" data-id="${p.id}">Odla igen ${(p.year || thisYear()) + 1}</button>` : ""}
         <span class="spacer"></span>
         <button class="btn" data-action="close">Avbryt</button>
         <button class="btn primary" data-action="save">Spara</button>
@@ -529,12 +720,18 @@ class OdlingsplanCard extends HTMLElement {
       if (!data[k]) data[k] = null;
     }
     data.watering_interval_days = data.watering_interval_days ? Number(data.watering_interval_days) : null;
+    data.year = Number(data.year) || this._year;
+    for (const k of ["quantity", "harvest_amount"]) data[k] = data[k] === "" ? null : Number(String(data[k]).replace(",", "."));
     return data;
   }
 
   // ------------------------------------------------------------ events
 
   _onInput(e) {
+    if (e.target.id === "draw-location" && this._draw) {
+      this._draw.location = e.target.value;
+      return;
+    }
     if (e.target.id === "q") {
       this._filter.q = e.target.value;
       this._focusSearch = true;
@@ -555,6 +752,30 @@ class OdlingsplanCard extends HTMLElement {
         plant_id: t.dataset.id,
         plant: { purchase_status: t.checked ? "bought" : "to_buy" },
       });
+      return;
+    }
+    if (t.dataset.action === "year") {
+      this._year = Number(t.value);
+      this._area = null;
+      this._render();
+      return;
+    }
+    if (t.dataset.action === "map-select") {
+      this._mapId = t.value;
+      this._area = null;
+      this._render();
+      return;
+    }
+    if (t.dataset.action === "map-upload") {
+      const file = t.files[0];
+      if (!file) return;
+      const body = new FormData();
+      body.append("file", file, file.name || "karta.jpg");
+      const res = await this._hass.fetchWithAuth(`/api/odlingsplan/map/${t.dataset.id}`, { method: "POST", body });
+      if (!res.ok) {
+        const msg = await res.json().catch(() => ({}));
+        alertLike(this, `Uppladdningen misslyckades: ${msg.message || res.status}`);
+      }
       return;
     }
     if (t.dataset.action === "upload") {
@@ -607,7 +828,13 @@ class OdlingsplanCard extends HTMLElement {
       case "new":
         this._openModal({
           type: "edit",
-          plant: { status: "planned", purchase_status: "to_buy", category: this._filter.category || "" },
+          plant: {
+            status: "planned",
+            purchase_status: "to_buy",
+            category: this._filter.category || "",
+            location: el.dataset.location || "",
+            year: this._year,
+          },
         });
         break;
       case "edit":
@@ -686,6 +913,91 @@ class OdlingsplanCard extends HTMLElement {
       }
       case "menu":
         break;
+      case "copy": {
+        const p = this._plant(id);
+        const year = (p.year || thisYear()) + 1;
+        await this._ws({ type: "odlingsplan/plant/copy", plant_id: id, year });
+        this._closeModal();
+        this._year = year;
+        this._tab = "plants";
+        this._render();
+        break;
+      }
+      case "map-create":
+      case "map-new": {
+        const input = this.shadowRoot.querySelector("#map-name");
+        const name = input ? input.value : `Karta ${(this._data.maps || []).length + 1}`;
+        const res = await this._ws({ type: "odlingsplan/map/save", map: { name } });
+        this._mapId = res.id;
+        this._render();
+        break;
+      }
+      case "map-delete":
+        if (!el.dataset.confirm) {
+          el.dataset.confirm = "1";
+          el.textContent = "Säker? Tryck igen";
+          return;
+        }
+        await this._ws({ type: "odlingsplan/map/delete", map_id: id });
+        this._mapId = null;
+        break;
+      case "draw-start":
+        this._draw = { points: [], location: "", step: "points" };
+        this._area = null;
+        this._render();
+        break;
+      case "draw-undo":
+        this._draw.points.pop();
+        this._render();
+        break;
+      case "draw-cancel":
+        this._draw = null;
+        this._render();
+        break;
+      case "draw-done":
+        this._draw.step = "name";
+        this._render();
+        this.shadowRoot.querySelector("#draw-location")?.focus();
+        break;
+      case "draw-save": {
+        const loc = (this._draw.location || "").trim();
+        if (!loc) {
+          this.shadowRoot.querySelector("#draw-location")?.focus();
+          return;
+        }
+        const m = this._currentMap();
+        await this._saveAreas(m, [...m.areas, { location: loc, points: this._draw.points }]);
+        this._draw = null;
+        this._render();
+        break;
+      }
+      case "area-delete": {
+        if (!el.dataset.confirm) {
+          el.dataset.confirm = "1";
+          el.textContent = "Säker? Tryck igen";
+          return;
+        }
+        const m = this._currentMap();
+        await this._saveAreas(m, m.areas.filter((a) => a.id !== el.dataset.area));
+        this._area = null;
+        break;
+      }
+      case "area":
+      case "map-click": {
+        if (this._draw) {
+          if (this._draw.step !== "points") return;
+          const img = this.shadowRoot.querySelector(".map-wrap img");
+          const r = img.getBoundingClientRect();
+          const x = Math.round(((e.clientX - r.left) / r.width) * 10000) / 10000;
+          const y = Math.round(((e.clientY - r.top) / r.height) * 10000) / 10000;
+          this._draw.points.push([Math.min(Math.max(x, 0), 1), Math.min(Math.max(y, 0), 1)]);
+          this._render();
+          return;
+        }
+        this._area = a === "area" && this._area !== el.dataset.area ? el.dataset.area : null;
+        this._render();
+        break;
+      }
     }
   }
 }

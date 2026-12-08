@@ -129,3 +129,44 @@ async def test_timelapse(hass: HomeAssistant, tmp_path):
                                          blocking=True, return_response=True)
     from pathlib import Path
     assert Path(res["path"]).stat().st_size > 1000
+
+
+async def test_years_and_maps(hass: HomeAssistant, tmp_path, hass_ws_client, hass_client):
+    await setup(hass, tmp_path)
+    store = hass.data[DOMAIN]["store"]
+    plant = await store.async_create({
+        "name": "Potatis", "year": 2026, "quantity": "12", "quantity_unit": "st",
+        "harvest_amount": "8.5", "harvest_unit": "kg", "planned_sow_date": "2026-05-10",
+        "location": "Potatislandet",
+    })
+    assert plant["quantity"] == 12 and plant["harvest_amount"] == 8.5
+    ws = await hass_ws_client(hass)
+    await ws.send_json({"id": 1, "type": "odlingsplan/plant/copy", "plant_id": plant["id"], "year": 2027})
+    msg = await ws.receive_json()
+    assert msg["success"], msg
+    new = msg["result"]
+    assert new["year"] == 2027 and new["planned_sow_date"] == "2027-05-10"
+    assert new["harvest_amount"] is None and new["quantity"] == 12 and new["status"] == "planned"
+
+    await ws.send_json({"id": 2, "type": "odlingsplan/map/save", "map": {"name": "Tomten"}})
+    msg = await ws.receive_json()
+    assert msg["success"], msg
+    map_id = msg["result"]["id"]
+    await ws.send_json({"id": 3, "type": "odlingsplan/map/save", "map_id": map_id, "map": {
+        "areas": [{"location": "Potatislandet", "points": [[0.1, 0.1], [0.5, 0.1], [0.5, 1.4]]},
+                  {"location": "", "points": [[0, 0], [1, 1], [0, 1]]}]}})
+    msg = await ws.receive_json()
+    assert msg["success"], msg
+    areas = msg["result"]["areas"]
+    assert len(areas) == 1 and areas[0]["points"][2] == [0.5, 1.0]
+
+    client = await hass_client()
+    resp = await client.post(f"/api/odlingsplan/map/{map_id}", data={"file": io.BytesIO(b"png"), })
+    assert resp.status == 200
+    image = (await resp.json())["image"]
+    assert image.startswith("_kartor/") and (tmp_path / "odlingsplan" / image).exists()
+    await ws.send_json({"id": 4, "type": "odlingsplan/map/delete", "map_id": map_id})
+    msg = await ws.receive_json()
+    assert msg["success"], msg
+    assert not (tmp_path / "odlingsplan" / image).exists()
+    assert store.maps == []

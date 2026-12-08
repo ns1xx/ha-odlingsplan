@@ -40,6 +40,7 @@ async def async_setup(hass: HomeAssistant, config: ConfigType) -> bool:
     """Set up the parts that do not depend on a config entry."""
     hass.http.register_view(photos.PhotoUploadView())
     hass.http.register_view(photos.PhotoFileView())
+    hass.http.register_view(photos.MapImageUploadView())
     for command in (
         ws_get,
         ws_subscribe,
@@ -49,6 +50,9 @@ async def async_setup(hass: HomeAssistant, config: ConfigType) -> bool:
         ws_delete_photo,
         ws_save_settings,
         ws_timelapse,
+        ws_copy_plant,
+        ws_save_map,
+        ws_delete_map,
     ):
         websocket_api.async_register_command(hass, command)
     _register_services(hass)
@@ -296,6 +300,73 @@ async def ws_timelapse(
         connection.send_error(msg["id"], "failed", str(err))
         return
     connection.send_result(msg["id"], {"path": path})
+
+
+@websocket_api.websocket_command(
+    {
+        vol.Required("type"): "odlingsplan/plant/copy",
+        vol.Required("plant_id"): str,
+        vol.Required("year"): vol.All(int, vol.Range(min=1900, max=3000)),
+    }
+)
+@websocket_api.async_response
+async def ws_copy_plant(
+    hass: HomeAssistant, connection: websocket_api.ActiveConnection, msg: dict
+) -> None:
+    """Plan a plant again for another year."""
+    store = _store(hass)
+    if msg["plant_id"] not in store.plants:
+        connection.send_error(msg["id"], "not_found", "Okänd planta")
+        return
+    plant = await store.async_copy(msg["plant_id"], msg["year"])
+    connection.send_result(msg["id"], plant)
+
+
+@websocket_api.websocket_command(
+    {
+        vol.Required("type"): "odlingsplan/map/save",
+        vol.Optional("map_id"): str,
+        vol.Required("map"): {
+            vol.Optional("name"): str,
+            vol.Optional("areas"): [
+                {
+                    vol.Optional("id"): str,
+                    vol.Required("location"): str,
+                    vol.Required("points"): [vol.ExactSequence([vol.Coerce(float), vol.Coerce(float)])],
+                }
+            ],
+        },
+    }
+)
+@websocket_api.async_response
+async def ws_save_map(
+    hass: HomeAssistant, connection: websocket_api.ActiveConnection, msg: dict
+) -> None:
+    """Create or update a map."""
+    try:
+        garden_map = await _store(hass).async_save_map(msg.get("map_id"), msg["map"])
+    except KeyError:
+        connection.send_error(msg["id"], "not_found", "Okänd karta")
+        return
+    connection.send_result(msg["id"], garden_map)
+
+
+@websocket_api.websocket_command(
+    {vol.Required("type"): "odlingsplan/map/delete", vol.Required("map_id"): str}
+)
+@websocket_api.async_response
+async def ws_delete_map(
+    hass: HomeAssistant, connection: websocket_api.ActiveConnection, msg: dict
+) -> None:
+    """Delete a map and its image."""
+    store = _store(hass)
+    if store.get_map(msg["map_id"]) is None:
+        connection.send_error(msg["id"], "not_found", "Okänd karta")
+        return
+    garden_map = await store.async_delete_map(msg["map_id"])
+    if garden_map.get("image"):
+        await photos.async_delete_file(hass, garden_map["image"])
+    connection.send_result(msg["id"])
 
 
 # ---------------------------------------------------------------- services

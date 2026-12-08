@@ -195,6 +195,41 @@ class PhotoUploadView(HomeAssistantView):
         return self.json(photo)
 
 
+MAP_FOLDER = "_kartor"
+
+
+class MapImageUploadView(HomeAssistantView):
+    """Receive a background image (for example a satellite photo) for a map."""
+
+    url = "/api/odlingsplan/map/{map_id}"
+    name = "api:odlingsplan:map_upload"
+    requires_auth = True
+
+    async def post(self, request: web.Request, map_id: str) -> web.Response:
+        """Handle the upload (multipart form with 'file')."""
+        hass: HomeAssistant = request.app["hass"]
+        store = hass.data[DOMAIN]["store"]
+        garden_map = store.get_map(map_id)
+        if garden_map is None:
+            return self.json_message("Okänd karta", HTTPStatus.NOT_FOUND)
+        data = await request.post()
+        upload = data.get("file")
+        if upload is None or not hasattr(upload, "file"):
+            return self.json_message("Ingen fil", HTTPStatus.BAD_REQUEST)
+        suffix = Path(upload.filename or "").suffix.lower() or ".jpg"
+        if suffix not in TIMELAPSE_SUFFIXES:
+            return self.json_message("Använd jpg, png eller webp", HTTPStatus.BAD_REQUEST)
+        relative = f"{MAP_FOLDER}/{map_id}_{dt_util.now().strftime('%Y%m%d%H%M%S')}{suffix}"
+        await hass.async_add_executor_job(
+            _write_file, media_root(hass) / relative, upload.file
+        )
+        old = garden_map.get("image")
+        await store.async_set_map_image(map_id, relative)
+        if old:
+            await async_delete_file(hass, old)
+        return self.json({"image": relative})
+
+
 class PhotoFileView(HomeAssistantView):
     """Serve photos to the card."""
 
