@@ -1,0 +1,14 @@
+{
+  "domain": "odlingsplan",
+  "name": "Odlingsplan",
+  "codeowners": ["@ns1xx"],
+  "config_flow": true,
+  "dependencies": ["http", "frontend", "panel_custom", "websocket_api"],
+  "documentation": "https://github.com/ns1xx/ha-odlingsplan",
+  "issue_tracker": "https://github.com/ns1xx/ha-odlingsplan/issues",
+  "integration_type": "service",
+  "iot_class": "calculated",
+  "requirements": [],
+  "single_config_entry": true,
+  "version": "0.1.0"
+}

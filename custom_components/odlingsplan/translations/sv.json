@@ -1,0 +1,137 @@
+{
+  "config": {
+    "step": {
+      "user": {
+        "title": "Odlingsplan",
+        "description": "Lägg till Odlingsplan. Du hittar den sedan i sidomenyn och som kortet \"Odlingsplan\"."
+      }
+    },
+    "abort": {
+      "already_configured": "Odlingsplan är redan installerad.",
+      "single_instance_allowed": "Odlingsplan är redan installerad."
+    }
+  },
+  "entity": {
+    "sensor": {
+      "next_watering": {
+        "name": "Nästa vattning"
+      },
+      "status": {
+        "name": "Status",
+        "state": {
+          "planned": "Planerad",
+          "sown": "Sådd",
+          "planted": "Utplanterad",
+          "harvested": "Skördad"
+        }
+      },
+      "needs_water": {
+        "name": "Att vattna"
+      },
+      "to_buy": {
+        "name": "Att köpa"
+      }
+    },
+    "button": {
+      "watered": {
+        "name": "Vattnad"
+      }
+    },
+    "calendar": {
+      "planting": {
+        "name": "Odlingskalender"
+      },
+      "watering": {
+        "name": "Vattningsschema"
+      }
+    },
+    "todo": {
+      "shopping_list": {
+        "name": "Inköpslista"
+      }
+    }
+  },
+  "selector": {
+    "status": {
+      "options": {
+        "planned": "Planerad",
+        "sown": "Sådd",
+        "planted": "Utplanterad",
+        "harvested": "Skördad"
+      }
+    },
+    "purchase_status": {
+      "options": {
+        "to_buy": "Ska köpas",
+        "bought": "Köpt",
+        "not_needed": "Behövs inte"
+      }
+    }
+  },
+  "services": {
+    "water": {
+      "name": "Vattna",
+      "description": "Logga att en planta vattnats.",
+      "fields": {
+        "plant": {
+          "name": "Planta",
+          "description": "Namn eller id."
+        },
+        "date": {
+          "name": "Datum",
+          "description": "Standard är idag."
+        }
+      }
+    },
+    "add_photo": {
+      "name": "Lägg till bild",
+      "description": "Kopiera en bild från disk (t.ex. en kamerabild) till plantans bilder.",
+      "fields": {
+        "plant": {
+          "name": "Planta",
+          "description": "Namn eller id."
+        },
+        "file_path": {
+          "name": "Filsökväg",
+          "description": "Måste ligga i en tillåten mapp, t.ex. /media."
+        }
+      }
+    },
+    "create_timelapse": {
+      "name": "Skapa timelapse",
+      "description": "Gör en mp4-film av plantans bilder.",
+      "fields": {
+        "plant": {
+          "name": "Planta",
+          "description": "Namn eller id."
+        },
+        "fps": {
+          "name": "Bilder per sekund",
+          "description": "Hur snabbt bilderna byts."
+        },
+        "width": {
+          "name": "Bredd",
+          "description": "Filmens bredd i pixlar (16:9)."
+        }
+      }
+    },
+    "set_status": {
+      "name": "Sätt status",
+      "description": "Ändra odlings- eller köpstatus.",
+      "fields": {
+        "plant": {
+          "name": "Planta",
+          "description": "Namn eller id."
+        },
+        "status": {
+          "name": "Status",
+          "description": "Odlingsstatus."
+        },
+        "purchase_status": {
+          "name": "Köpstatus",
+          "description": "Om den ska köpas."
+        }
+      }
+    }
+  }
+}

@@ -1,0 +1,137 @@
+{
+  "config": {
+    "step": {
+      "user": {
+        "title": "Odlingsplan",
+        "description": "Add Odlingsplan. It then appears in the sidebar and as the \"Odlingsplan\" card."
+      }
+    },
+    "abort": {
+      "already_configured": "Odlingsplan is already set up.",
+      "single_instance_allowed": "Odlingsplan is already set up."
+    }
+  },
+  "entity": {
+    "sensor": {
+      "next_watering": {
+        "name": "Next watering"
+      },
+      "status": {
+        "name": "Status",
+        "state": {
+          "planned": "Planned",
+          "sown": "Sown",
+          "planted": "Planted out",
+          "harvested": "Harvested"
+        }
+      },
+      "needs_water": {
+        "name": "Needs water"
+      },
+      "to_buy": {
+        "name": "To buy"
+      }
+    },
+    "button": {
+      "watered": {
+        "name": "Watered"
+      }
+    },
+    "calendar": {
+      "planting": {
+        "name": "Planting calendar"
+      },
+      "watering": {
+        "name": "Watering schedule"
+      }
+    },
+    "todo": {
+      "shopping_list": {
+        "name": "Shopping list"
+      }
+    }
+  },
+  "selector": {
+    "status": {
+      "options": {
+        "planned": "Planned",
+        "sown": "Sown",
+        "planted": "Planted out",
+        "harvested": "Harvested"
+      }
+    },
+    "purchase_status": {
+      "options": {
+        "to_buy": "To buy",
+        "bought": "Bought",
+        "not_needed": "Not needed"
+      }
+    }
+  },
+  "services": {
+    "water": {
+      "name": "Water",
+      "description": "Log that a plant was watered.",
+      "fields": {
+        "plant": {
+          "name": "Plant",
+          "description": "Name or id."
+        },
+        "date": {
+          "name": "Date",
+          "description": "Defaults to today."
+        }
+      }
+    },
+    "add_photo": {
+      "name": "Add photo",
+      "description": "Copy an image from disk (e.g. a camera snapshot) to the plant's photos.",
+      "fields": {
+        "plant": {
+          "name": "Plant",
+          "description": "Name or id."
+        },
+        "file_path": {
+          "name": "File path",
+          "description": "Must be in an allowed folder such as /media."
+        }
+      }
+    },
+    "create_timelapse": {
+      "name": "Create timelapse",
+      "description": "Make an mp4 video of the plant's photos.",
+      "fields": {
+        "plant": {
+          "name": "Plant",
+          "description": "Name or id."
+        },
+        "fps": {
+          "name": "Frames per second",
+          "description": "How fast the photos change."
+        },
+        "width": {
+          "name": "Width",
+          "description": "Video width in pixels (16:9)."
+        }
+      }
+    },
+    "set_status": {
+      "name": "Set status",
+      "description": "Change growing or purchase status.",
+      "fields": {
+        "plant": {
+          "name": "Plant",
+          "description": "Name or id."
+        },
+        "status": {
+          "name": "Status",
+          "description": "Growing status."
+        },
+        "purchase_status": {
+          "name": "Purchase status",
+          "description": "Whether it should be bought."
+        }
+      }
+    }
+  }
+}

@@ -1,0 +1,59 @@
+water:
+  fields:
+    plant:
+      required: true
+      example: "Tomat"
+      selector:
+        text:
+    date:
+      selector:
+        date:
+add_photo:
+  fields:
+    plant:
+      required: true
+      example: "Tomat"
+      selector:
+        text:
+    file_path:
+      required: true
+      example: "/media/snapshots/vaxthus.jpg"
+      selector:
+        text:
+create_timelapse:
+  fields:
+    plant:
+      required: true
+      example: "Tomat"
+      selector:
+        text:
+    fps:
+      default: 4
+      selector:
+        number:
+          min: 1
+          max: 30
+    width:
+      default: 1280
+      selector:
+        number:
+          min: 320
+          max: 3840
+          step: 2
+set_status:
+  fields:
+    plant:
+      required: true
+      example: "Tomat"
+      selector:
+        text:
+    status:
+      selector:
+        select:
+          translation_key: status
+          options: [planned, sown, planted, harvested]
+    purchase_status:
+      selector:
+        select:
+          translation_key: purchase_status
+          options: [to_buy, bought, not_needed]
