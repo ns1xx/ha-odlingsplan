@@ -66,6 +66,18 @@
         "bought": "Bought",
         "not_needed": "Not needed"
       }
+    },
+    "event_type": {
+      "options": {
+        "sown": "Sown",
+        "emerged": "Emerged",
+        "transplanted": "Transplanted",
+        "planted": "Planted out",
+        "weeded": "Weeded",
+        "fertilized": "Fertilized",
+        "harvested": "Harvested",
+        "other": "Other"
+      }
     }
   },
   "services": {
@@ -112,6 +124,28 @@
         "width": {
           "name": "Width",
           "description": "Video width in pixels (16:9)."
+        }
+      }
+    },
+    "log_event": {
+      "name": "Log event",
+      "description": "Log e.g. sowing, emergence or weeding on a plant.",
+      "fields": {
+        "plant": {
+          "name": "Plant",
+          "description": "Name or id."
+        },
+        "type": {
+          "name": "Event",
+          "description": "What happened."
+        },
+        "date": {
+          "name": "Date",
+          "description": "Defaults to today."
+        },
+        "note": {
+          "name": "Note",
+          "description": "Optional comment."
         }
       }
     },

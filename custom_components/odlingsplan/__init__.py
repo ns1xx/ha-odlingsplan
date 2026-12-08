@@ -28,7 +28,7 @@ from homeassistant.helpers.typing import ConfigType
 
 from . import photos
 from .const import CARD_FILE, CARD_URL, DOMAIN, NAME, PANEL_URL_PATH, VERSION
-from .store import OdlingsplanStore
+from .store import EVENT_TYPES, OdlingsplanStore
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -53,6 +53,10 @@ async def async_setup(hass: HomeAssistant, config: ConfigType) -> bool:
         ws_copy_plant,
         ws_save_map,
         ws_delete_map,
+        ws_add_event,
+        ws_delete_event,
+        ws_save_seed,
+        ws_delete_seed,
     ):
         websocket_api.async_register_command(hass, command)
     _register_services(hass)
@@ -333,6 +337,8 @@ async def ws_copy_plant(
                     vol.Optional("id"): str,
                     vol.Required("location"): str,
                     vol.Required("points"): [vol.ExactSequence([vol.Coerce(float), vol.Coerce(float)])],
+                    vol.Optional("rows"): vol.Any(None, vol.Coerce(int)),
+                    vol.Optional("row_direction"): vol.Any(None, vol.Coerce(int)),
                 }
             ],
         },
@@ -369,6 +375,94 @@ async def ws_delete_map(
     connection.send_result(msg["id"])
 
 
+@websocket_api.websocket_command(
+    {
+        vol.Required("type"): "odlingsplan/event/add",
+        vol.Required("plant_id"): str,
+        vol.Required("event"): {
+            vol.Required("type"): str,
+            vol.Optional("date"): vol.Any(str, None),
+            vol.Optional("note"): vol.Any(str, None),
+        },
+    }
+)
+@websocket_api.async_response
+async def ws_add_event(
+    hass: HomeAssistant, connection: websocket_api.ActiveConnection, msg: dict
+) -> None:
+    """Log an event on a plant."""
+    store = _store(hass)
+    if msg["plant_id"] not in store.plants:
+        connection.send_error(msg["id"], "not_found", "Okänd planta")
+        return
+    try:
+        event = await store.async_add_event(msg["plant_id"], msg["event"])
+    except ValueError as err:
+        connection.send_error(msg["id"], "invalid", str(err))
+        return
+    connection.send_result(msg["id"], event)
+
+
+@websocket_api.websocket_command(
+    {
+        vol.Required("type"): "odlingsplan/event/delete",
+        vol.Required("plant_id"): str,
+        vol.Required("event_id"): str,
+    }
+)
+@websocket_api.async_response
+async def ws_delete_event(
+    hass: HomeAssistant, connection: websocket_api.ActiveConnection, msg: dict
+) -> None:
+    """Delete an event."""
+    store = _store(hass)
+    if msg["plant_id"] not in store.plants:
+        connection.send_error(msg["id"], "not_found", "Okänd planta")
+        return
+    await store.async_delete_event(msg["plant_id"], msg["event_id"])
+    connection.send_result(msg["id"])
+
+
+@websocket_api.websocket_command(
+    {
+        vol.Required("type"): "odlingsplan/seed/save",
+        vol.Optional("seed_id"): str,
+        vol.Required("seed"): dict,
+    }
+)
+@websocket_api.async_response
+async def ws_save_seed(
+    hass: HomeAssistant, connection: websocket_api.ActiveConnection, msg: dict
+) -> None:
+    """Create or update a variety in the seed bank."""
+    store = _store(hass)
+    if msg.get("seed_id") and msg["seed_id"] not in store.seeds:
+        connection.send_error(msg["id"], "not_found", "Okänd sort")
+        return
+    try:
+        seed = await store.async_save_seed(msg.get("seed_id"), msg["seed"])
+    except ValueError as err:
+        connection.send_error(msg["id"], "invalid", str(err))
+        return
+    connection.send_result(msg["id"], seed)
+
+
+@websocket_api.websocket_command(
+    {vol.Required("type"): "odlingsplan/seed/delete", vol.Required("seed_id"): str}
+)
+@websocket_api.async_response
+async def ws_delete_seed(
+    hass: HomeAssistant, connection: websocket_api.ActiveConnection, msg: dict
+) -> None:
+    """Delete a variety."""
+    store = _store(hass)
+    if msg["seed_id"] not in store.seeds:
+        connection.send_error(msg["id"], "not_found", "Okänd sort")
+        return
+    await store.async_delete_seed(msg["seed_id"])
+    connection.send_result(msg["id"])
+
+
 # ---------------------------------------------------------------- services
 
 
@@ -397,19 +491,47 @@ def _register_services(hass: HomeAssistant) -> None:
             raise HomeAssistantError(str(err)) from err
         return {"path": str(photos.media_root(hass) / path)}
 
+    async def log_event(call: ServiceCall) -> None:
+        plant = _plant(hass, call.data["plant"])
+        try:
+            await _store(hass).async_add_event(
+                plant["id"],
+                {
+                    "type": call.data["type"],
+                    "date": call.data.get("date"),
+                    "note": call.data.get("note"),
+                },
+            )
+        except ValueError as err:
+            raise ServiceValidationError(str(err)) from err
+
+    hass.services.async_register(
+        DOMAIN,
+        "log_event",
+        log_event,
+        schema=vol.Schema(
+            {
+                vol.Required("plant"): cv.string,
+                vol.Required("type"): vol.In(list(EVENT_TYPES)),
+                vol.Optional("date"): cv.date,
+                vol.Optional("note"): cv.string,
+            }
+        ),
+    )
+
     async def set_status(call: ServiceCall) -> None:
         plant = _plant(hass, call.data["plant"])
-        changes: dict[str, Any] = {}
-        if "status" in call.data:
-            changes["status"] = call.data["status"]
-            today = date.today().isoformat()
-            if call.data["status"] == "sown" and not plant.get("sown_date"):
-                changes["sown_date"] = today
-            if call.data["status"] == "planted" and not plant.get("planted_date"):
-                changes["planted_date"] = today
+        store = _store(hass)
+        status = call.data.get("status")
+        if status in ("sown", "planted", "harvested"):
+            # Logging the event fills in the date and moves the status forward.
+            await store.async_add_event(plant["id"], {"type": status})
+        if status:
+            await store.async_update(plant["id"], {"status": status})
         if "purchase_status" in call.data:
-            changes["purchase_status"] = call.data["purchase_status"]
-        await _store(hass).async_update(plant["id"], changes)
+            await store.async_update(
+                plant["id"], {"purchase_status": call.data["purchase_status"]}
+            )
 
     hass.services.async_register(
         DOMAIN,

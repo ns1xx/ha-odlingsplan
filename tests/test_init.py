@@ -170,3 +170,59 @@ async def test_years_and_maps(hass: HomeAssistant, tmp_path, hass_ws_client, has
     assert msg["success"], msg
     assert not (tmp_path / "odlingsplan" / image).exists()
     assert store.maps == []
+
+
+async def test_seeds_and_events(hass: HomeAssistant, tmp_path, hass_ws_client):
+    await setup(hass, tmp_path)
+    store = hass.data[DOMAIN]["store"]
+    ws = await hass_ws_client(hass)
+    await ws.send_json({"id": 1, "type": "odlingsplan/seed/save", "seed": {
+        "name": "Morot", "variety": "Nantes", "sowing_method": "direct",
+        "germination_days_min": "10", "germination_days_max": 21, "days_to_maturity": 80,
+        "maturity_from": "sow", "sowing_instructions": "1 cm djupt"}})
+    msg = await ws.receive_json()
+    assert msg["success"], msg
+    seed = msg["result"]
+    assert seed["germination_days_min"] == 10 and seed["sowing_method"] == "direct"
+
+    plant = await store.async_create({"name": "Morot", "variety_id": seed["id"],
+                                      "location": "V-bädden", "row": "2", "sow_location": ""})
+    await ws.send_json({"id": 2, "type": "odlingsplan/event/add", "plant_id": plant["id"],
+                        "event": {"type": "sown", "date": "2026-04-01", "note": "Torrt"}})
+    msg = await ws.receive_json()
+    assert msg["success"], msg
+    p = store.plants[plant["id"]]
+    assert p["status"] == "sown" and p["sown_date"] == "2026-04-01" and p["row"] == "2"
+    data = store.as_dict()["plants"][0]
+    assert data["expected_emergence_from"] == "2026-04-11"
+    assert data["expected_emergence_to"] == "2026-04-22"
+    assert data["expected_harvest"] == "2026-06-20"
+
+    await store.async_add_event(plant["id"], {"type": "weeded", "date": "2026-05-01"})
+    await store.async_add_event(plant["id"], {"type": "harvested", "date": "2026-07-01"})
+    assert p["status"] == "harvested" and p["harvested_date"] == "2026-07-01"
+    # An earlier event does not move status backwards
+    await store.async_add_event(plant["id"], {"type": "planted", "date": "2026-04-20"})
+    assert p["status"] == "harvested"
+
+    await store.async_update(plant["id"], {"storage_rating": 4, "storage_months": "3,5",
+                                           "result_rating": 9, "result_notes": "Bra"})
+    assert p["storage_rating"] == 4 and p["storage_months"] == 3.5 and p["result_rating"] is None
+
+    cal = "calendar.odlingsplan_odlingskalender"
+    from datetime import datetime
+    from homeassistant.util import dt as dt_util
+    resp = await hass.services.async_call("calendar", "get_events", {
+        "entity_id": cal, "start_date_time": "2026-03-01 00:00:00", "end_date_time": "2026-08-01 00:00:00"},
+        blocking=True, return_response=True)
+    summaries = [e["summary"] for e in resp[cal]["events"]]
+    assert "Rensade ogräs: Morot" in summaries and "Skördade Morot" in summaries
+    assert "Sådde Morot" in summaries
+
+    await ws.send_json({"id": 3, "type": "odlingsplan/seed/delete", "seed_id": seed["id"]})
+    msg = await ws.receive_json()
+    assert msg["success"]
+    assert p["variety_id"] is None
+
+    await hass.services.async_call(DOMAIN, "log_event", {"plant": "Morot", "type": "fertilized"}, blocking=True)
+    assert p["events"][-1]["type"] == "fertilized" or any(e["type"] == "fertilized" for e in p["events"])

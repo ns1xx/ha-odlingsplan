@@ -12,7 +12,7 @@ from homeassistant.util import dt as dt_util
 
 from .const import DOMAIN
 from .entity import OdlingsplanEntity
-from .store import next_watering, parse_date
+from .store import expected_dates, next_watering, parse_date
 
 # How far ahead watering events are generated.
 WATERING_HORIZON_DAYS = 120
@@ -20,9 +20,17 @@ WATERING_HORIZON_DAYS = 120
 DATE_EVENTS = (
     ("planned_sow_date", "Så {name}", "planned"),
     ("sown_date", "Sådde {name}", None),
+    ("emerged_date", "Uppkomst {name}", None),
     ("planted_date", "Planterade ut {name}", None),
-    ("expected_harvest_date", "Skörd: {name}", None),
+    ("harvested_date", "Skördade {name}", None),
 )
+# Log entries that do not already show up through a date field above.
+LOG_EVENTS = {
+    "transplanted": "Omplanterade {name}",
+    "weeded": "Rensade ogräs: {name}",
+    "fertilized": "Gödslade {name}",
+    "other": "{name}",
+}
 
 
 async def async_setup_entry(
@@ -74,18 +82,45 @@ class OdlingsplanCalendar(OdlingsplanEntity, CalendarEntity):
                     continue
                 if only_status and plant.get("status") != only_status:
                     continue
+                events.append(self._event(plant, day, template, field))
+            for entry in plant.get("events", []):
+                day = parse_date(entry.get("date"))
+                template = LOG_EVENTS.get(entry.get("type"))
+                if day is None or template is None or not start <= day < end:
+                    continue
+                if entry["type"] == "other" and entry.get("note"):
+                    template = entry["note"] + ": {name}"
                 events.append(
-                    CalendarEvent(
-                        start=day,
-                        end=day + timedelta(days=1),
-                        summary=template.format(name=_label(plant)),
-                        description=_description(plant),
-                        location=plant.get("location") or None,
-                        uid=f"{plant['id']}_{field}",
-                    )
+                    self._event(plant, day, template, entry["id"], entry.get("note"))
                 )
+            if plant.get("status") == "harvested":
+                continue
+            seed = self.store.seeds.get(plant.get("variety_id") or "")
+            expected = expected_dates(plant, seed)
+            for key, template in (
+                ("expected_emergence_from", "Väntad uppkomst {name}"),
+                ("expected_harvest", "Väntad skörd {name}"),
+            ):
+                day = parse_date(expected[key])
+                if day and start <= day < end:
+                    events.append(self._event(plant, day, template, key))
         events.sort(key=lambda e: (e.start, e.summary))
         return events
+
+    def _event(
+        self, plant: dict, day: date, template: str, key: str, note: str | None = None
+    ) -> CalendarEvent:
+        description = _description(plant)
+        if note:
+            description = f"{note}\n{description}".strip()
+        return CalendarEvent(
+            start=day,
+            end=day + timedelta(days=1),
+            summary=template.format(name=_label(plant)),
+            description=description,
+            location=plant.get("location") or None,
+            uid=f"{plant['id']}_{key}",
+        )
 
     def _watering_events(self, plant: dict, start: date, end: date) -> list[CalendarEvent]:
         day = next_watering(plant)

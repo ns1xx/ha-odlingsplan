@@ -1,6 +1,6 @@
 /* Odlingsplan: card and sidebar panel for Home Assistant. No build step needed. */
 
-const VERSION = "0.2.0";
+const VERSION = "0.3.0";
 
 const STATUS = {
   planned: "Planerad",
@@ -16,10 +16,24 @@ const PURCHASE = {
 const TABS = {
   plants: "Plantor",
   map: "Karta",
+  seeds: "Fröbank",
   water: "Vattna",
   buy: "Inköp",
   history: "Historik",
   settings: "Inställningar",
+};
+const SOWING = { pre: "Försådd", direct: "Direktsådd" };
+const RATINGS = { "": "–", 1: "★☆☆☆☆", 2: "★★☆☆☆", 3: "★★★☆☆", 4: "★★★★☆", 5: "★★★★★" };
+const stars = (n) => (n ? "★".repeat(n) + "☆".repeat(5 - n) : "");
+const EVENTS = {
+  sown: "Sådd",
+  emerged: "Uppkomst",
+  transplanted: "Omplantering",
+  planted: "Utplantering",
+  weeded: "Ogräsrensning",
+  fertilized: "Gödsling",
+  harvested: "Skörd",
+  other: "Annat",
 };
 const QTY_UNITS = ["st", "plantor", "m²", "m", "rader", "frön"];
 const HARVEST_UNITS = ["kg", "g", "st", "liter", "knippen"];
@@ -53,6 +67,10 @@ const fmtDate = (iso) => {
   const d = new Date(iso.length <= 10 ? iso + "T00:00:00" : iso);
   return d.toLocaleDateString("sv-SE", { day: "numeric", month: "short", year: "numeric" });
 };
+
+const daysBetween = (a, b) => Math.round((new Date(b + "T00:00:00") - new Date(a + "T00:00:00")) / 86400000);
+const fmtShort = (iso) =>
+  iso ? new Date(iso + "T00:00:00").toLocaleDateString("sv-SE", { day: "numeric", month: "short" }) : "";
 
 const waterText = (p) => {
   const n = daysUntil(p.next_watering);
@@ -126,7 +144,7 @@ const STYLE = `
   .yearbar { display: flex; align-items: center; gap: 8px; margin-bottom: 8px; }
   .yearbar select { flex: none; }
   table { width: 100%; border-collapse: collapse; font-size: 14px; table-layout: fixed; }
-  th:first-child { width: 32%; } th:last-child { width: 44px; }
+  table.hist th:first-child { width: 26%; } table.hist th:last-child { width: 44px; }
   .btn[disabled] { opacity: .4; cursor: default; }
   th, td { text-align: left; padding: 6px 8px; border-bottom: 1px solid var(--divider-color); vertical-align: top; }
   th { color: var(--secondary-text-color); font-weight: 500; }
@@ -202,7 +220,7 @@ class OdlingsplanCard extends HTMLElement {
       (data) => {
         this._data = data;
         this._render();
-        if (this._modal && this._modal.type !== "edit") this._renderModal();
+        if (this._modal && !["edit", "seed"].includes(this._modal.type)) this._renderModal();
       },
       { type: "odlingsplan/subscribe" }
     );
@@ -322,6 +340,8 @@ class OdlingsplanCard extends HTMLElement {
         return this._renderHistory();
       case "map":
         return this._renderMap();
+      case "seeds":
+        return this._renderSeeds();
       default:
         return this._renderPlants();
     }
@@ -381,7 +401,12 @@ class OdlingsplanCard extends HTMLElement {
     const n = daysUntil(p.next_watering);
     const chips = [
       `<span class="chip">${STATUS[p.status] || p.status}</span>`,
-      p.location ? `<span class="chip">📍 ${esc(p.location)}</span>` : "",
+      p.location ? `<span class="chip">📍 ${esc(p.location)}${p.row ? ", rad " + esc(p.row) : ""}</span>` : "",
+      !p.location && p.sow_location ? `<span class="chip">🏠 Sådd ${esc(p.sow_location)}</span>` : "",
+      p.sowing_method ? `<span class="chip">${SOWING[p.sowing_method]}</span>` : "",
+      p.expected_emergence_from ? `<span class="chip">🌱 Uppkomst ${fmtShort(p.expected_emergence_from)}${p.expected_emergence_to !== p.expected_emergence_from ? "–" + fmtShort(p.expected_emergence_to) : ""}</span>` : "",
+      p.expected_harvest && p.status !== "harvested" ? `<span class="chip">🧺 Skörd ~${fmtShort(p.expected_harvest)}</span>` : "",
+      p.result_rating ? `<span class="chip">${stars(p.result_rating)}</span>` : "",
       p.self_pollinating === true ? `<span class="chip">Självpollinerande</span>` : "",
       p.self_pollinating === false ? `<span class="chip">🐝 Behöver pollinering</span>` : "",
       p.purchase_status === "to_buy" ? `<span class="chip warn">🛒 Ska köpas${p.shop ? " · " + esc(p.shop) : ""}</span>` : "",
@@ -399,7 +424,8 @@ class OdlingsplanCard extends HTMLElement {
       </div>
       <div class="actions">
         ${p.watering_interval_days && ["sown", "planted"].includes(p.status) ? `<button class="icon" title="Vattnat idag" data-action="water" data-id="${p.id}">💧</button>` : ""}
-        ${opts.compact ? "" : `<button class="icon" title="Bilder" data-action="photos" data-id="${p.id}">📷</button>
+        ${opts.compact ? "" : `<button class="icon" title="Logg" data-action="log" data-id="${p.id}">📝</button>
+        <button class="icon" title="Bilder" data-action="photos" data-id="${p.id}">📷</button>
         <button class="icon" title="Redigera" data-action="edit" data-id="${p.id}">✏️</button>`}
       </div>
     </div>`;
@@ -467,6 +493,44 @@ class OdlingsplanCard extends HTMLElement {
     </div>`;
   }
 
+  _renderSeeds() {
+    const seeds = this._data.seeds || [];
+    let html = `<div class="row"><span>${seeds.length} sorter</span>
+      <button class="btn primary" data-action="seed-new">+ Ny sort</button></div>`;
+    if (!seeds.length) {
+      return html + `<div class="empty">Fröbanken är tom. Lägg in dina sorter med såanvisning, groningstid och utvecklingstid, så fylls uppgifterna i när du lägger till plantor.</div>`;
+    }
+    let group = null;
+    for (const x of seeds) {
+      const g = x.category || "Utan kategori";
+      if (g !== group) {
+        html += `<div class="group">${esc(g)}</div>`;
+        group = g;
+      }
+      const grown = this._data.plants.filter((p) => p.variety_id === x.id).sort((a, b) => b.year - a.year);
+      const open = this._openSeed === x.id;
+      html += `<div class="plant" style="flex-wrap:wrap">
+        <div class="thumb">🌰</div>
+        <div class="info">
+          <div class="name">${esc(x.name)} ${x.variety ? `<span class="variety">${esc(x.variety)}</span>` : ""}</div>
+          <div class="variety" style="font-size:13px">${this._seedSummary(x) || "Inga uppgifter än"}</div>
+        </div>
+        <div class="actions">
+          <button class="icon" title="Odla ${this._year}" data-action="seed-plant" data-id="${x.id}">➕</button>
+          <button class="icon" title="Hur har det gått?" data-action="seed-toggle" data-id="${x.id}">📈</button>
+          <button class="icon" title="Redigera" data-action="seed-edit" data-id="${x.id}">✏️</button>
+        </div>
+        ${open ? `<div style="flex-basis:100%">${grown.length ? `<table><thead><tr><th>År</th><th>Plats</th><th>Sådd</th><th>Resultat</th><th>Lagring</th></tr></thead><tbody>${grown
+          .map((p) => `<tr><td>${p.year}</td><td>${esc(p.location || p.sow_location)}${p.row ? ", rad " + esc(p.row) : ""}</td>
+            <td>${p.sowing_method ? SOWING[p.sowing_method] : ""} ${p.sown_date ? fmtShort(p.sown_date) : ""}${p.emerged_date && p.sown_date && daysBetween(p.sown_date, p.emerged_date) >= 0 ? ` (grodde på ${daysBetween(p.sown_date, p.emerged_date)} d)` : ""}</td>
+            <td>${stars(p.result_rating)} ${harvestText(p) ? esc(harvestText(p)) : ""}<br><span class="variety">${esc(p.result_notes)}</span></td>
+            <td>${stars(p.storage_rating)} ${p.storage_months != null ? num(p.storage_months) + " mån" : ""}<br><span class="variety">${esc(p.storage_notes)}</span></td></tr>`)
+          .join("")}</tbody></table>` : `<div class="variety">Inte odlad än.</div>`}</div>` : ""}
+      </div>`;
+    }
+    return html;
+  }
+
   _renderHistory() {
     const years = [...new Set(this._data.plants.map((p) => p.year))].sort((a, b) => b - a);
     if (!years.length) return `<div class="empty">Ingen historik än.</div>`;
@@ -483,12 +547,13 @@ class OdlingsplanCard extends HTMLElement {
           .map(([u, v]) => `${num(Math.round(v * 100) / 100)} ${u}`)
           .join(", ");
         return `<div class="group">${y} · ${plants.length} plantor${totalText ? ` · skörd ${esc(totalText)}` : ""}</div>
-          <table><thead><tr><th>Planta</th><th>Plats</th><th>Mängd</th><th>Skörd</th><th>Status</th><th></th></tr></thead><tbody>
+          <table class="hist"><thead><tr><th>Planta</th><th>Plats</th><th>Mängd</th><th>Skörd</th><th>Resultat</th><th>Lagring</th><th></th></tr></thead><tbody>
           ${plants
             .map(
               (p) => `<tr><td>${esc(p.name)} ${p.variety ? `<span class="variety">${esc(p.variety)}</span>` : ""}</td>
-              <td>${esc(p.location)}</td><td>${esc(qtyText(p))}</td><td>${esc(harvestText(p))}</td>
-              <td>${STATUS[p.status] || ""}</td>
+              <td>${esc(p.location)}${p.row ? ", rad " + esc(p.row) : ""}</td><td>${esc(qtyText(p))}</td><td>${esc(harvestText(p))}</td>
+              <td>${stars(p.result_rating)}${p.result_notes ? `<br><span class="variety">${esc(p.result_notes)}</span>` : ""}</td>
+              <td>${stars(p.storage_rating)}${p.storage_months != null ? " " + num(p.storage_months) + " mån" : ""}${p.storage_notes ? `<br><span class="variety">${esc(p.storage_notes)}</span>` : ""}</td>
               <td><button class="icon" title="Redigera" data-action="edit" data-id="${p.id}">✏️</button></td></tr>`
             )
             .join("")}</tbody></table>`;
@@ -513,7 +578,8 @@ class OdlingsplanCard extends HTMLElement {
     }
     const d = this._draw;
     const yearPlants = this._data.plants.filter((p) => p.year === this._year);
-    const atLocation = (loc) => yearPlants.filter((p) => p.location === loc);
+    const atLocation = (loc) => yearPlants.filter((p) => p.location === loc && p.status !== "harvested");
+    const harvestedAt = (loc) => yearPlants.filter((p) => p.location === loc && p.status === "harvested");
     const toolbar = d
       ? d.step === "name"
         ? `<div class="inline"><b>Vilken odlingsplats är det?</b>
@@ -544,6 +610,21 @@ class OdlingsplanCard extends HTMLElement {
           fill="${c}" fill-opacity="${sel ? 0.55 : 0.3}" stroke="${sel ? "#fff" : c}"></polygon>`;
       })
       .join("");
+    const lerp = (p, q, t) => [p[0] + (q[0] - p[0]) * t, p[1] + (q[1] - p[1]) * t];
+    const rowLines = m.areas
+      .filter((a) => a.rows > 1 && a.points.length === 4)
+      .map((a) => {
+        const [p0, p1, p2, p3] = a.row_direction ? [a.points[1], a.points[2], a.points[3], a.points[0]] : a.points;
+        let out = "";
+        for (let i = 1; i < a.rows; i++) {
+          const t = i / a.rows;
+          const s1 = lerp(p0, p3, t);
+          const s2 = lerp(p1, p2, t);
+          out += `<line x1="${s1[0]}" y1="${s1[1]}" x2="${s2[0]}" y2="${s2[1]}" stroke="#fff" stroke-opacity=".8" stroke-width="1" vector-effect="non-scaling-stroke" pointer-events="none"></line>`;
+        }
+        return out;
+      })
+      .join("");
     const drawing = d && d.points.length
       ? `<polyline points="${d.points.map((pt) => pt.join(",")).join(" ")}${d.step === "name" ? " " + d.points[0].join(",") : ""}"
           fill="rgba(255,255,255,.25)" stroke="#fff" stroke-width="2" vector-effect="non-scaling-stroke" stroke-dasharray="4 3"></polyline>
@@ -563,16 +644,32 @@ class OdlingsplanCard extends HTMLElement {
     let panel = "";
     if (area) {
       const plants = atLocation(area.location);
+      const done = harvestedAt(area.location);
       const earlier = this._data.plants
         .filter((p) => p.location === area.location && p.year < this._year)
         .sort((a, b) => b.year - a.year);
+      let growing = "";
+      if (area.rows) {
+        for (let r = 1; r <= area.rows; r++) {
+          const inRow = plants.filter((p) => String(p.row).split(/[-,\s]+/).includes(String(r)) || p.row === String(r));
+          growing += `<div class="group">Rad ${r}</div>${inRow.length ? inRow.map((p) => this._plantRow(p)).join("") : `<div class="variety">Ledig. <button class="btn" data-action="new" data-location="${esc(area.location)}" data-row="${r}">+ Så här</button></div>`}`;
+        }
+        const noRow = plants.filter((p) => !p.row);
+        if (noRow.length) growing += `<div class="group">Ingen rad vald</div>${noRow.map((p) => this._plantRow(p)).join("")}`;
+      } else {
+        growing = plants.length ? plants.map((p) => this._plantRow(p)).join("") : `<div class="variety">Inget växer här just nu.</div>`;
+      }
       panel = `<div class="area-panel">
         <div class="row"><b>${esc(area.location)} · ${this._year}</b>
           <span><button class="btn" data-action="new" data-location="${esc(area.location)}">+ Planta här</button>
           <button class="btn danger" data-action="area-delete" data-area="${area.id}">Ta bort område</button></span></div>
-        ${plants.length ? plants.map((p) => this._plantRow(p)).join("") : `<div class="variety">Inget planerat här ${this._year}.</div>`}
+        <div class="inline">Rader <input id="area-rows" type="number" min="0" max="50" value="${area.rows || 0}" style="width:70px">
+          ${area.points.length === 4 ? `<label><input type="checkbox" id="area-dir" ${area.row_direction ? "checked" : ""}> Vrid raderna</label>` : ""}
+          <button class="btn" data-action="area-rows" data-area="${area.id}">Spara rader</button></div>
+        ${growing}
+        ${done.length ? `<div class="group">Skördat tidigare i år</div>${done.map((p) => this._plantRow(p)).join("")}` : ""}
         ${earlier.length ? `<div class="group">Tidigare år</div>${earlier
-          .map((p) => `<div>${p.year}: ${esc(p.name)}${p.variety ? " " + esc(p.variety) : ""}${qtyText(p) ? " · " + esc(qtyText(p)) : ""}${harvestText(p) ? " · skörd " + esc(harvestText(p)) : ""}</div>`)
+          .map((p) => `<div>${p.year}: ${esc(p.name)}${p.variety ? " " + esc(p.variety) : ""}${p.row ? " (rad " + esc(p.row) + ")" : ""}${qtyText(p) ? " · " + esc(qtyText(p)) : ""}${harvestText(p) ? " · skörd " + esc(harvestText(p)) : ""}</div>`)
           .join("")}` : ""}
       </div>`;
     }
@@ -582,7 +679,7 @@ class OdlingsplanCard extends HTMLElement {
     return `${toolbar}
       <div class="map-wrap ${d && d.step === "points" ? "drawing" : ""}" data-action="map-click">
         <img data-src="${esc(m.image)}" alt="Karta" draggable="false">
-        <svg viewBox="0 0 1 1" preserveAspectRatio="none">${polys}${drawing}</svg>
+        <svg viewBox="0 0 1 1" preserveAspectRatio="none">${polys}${rowLines}${drawing}</svg>
         ${d ? "" : labels}
       </div>
       ${!d && !m.areas.length ? `<div class="variety" style="margin-top:8px">Tryck på "Rita odlingsplats" och klicka ut hörnen på en bädd.</div>` : ""}
@@ -614,55 +711,91 @@ class OdlingsplanCard extends HTMLElement {
     if (m.type === "edit") body = this._editForm(m.plant);
     if (m.type === "photos") body = this._photosView(m.id);
     if (m.type === "view") body = this._bigView(m);
+    if (m.type === "seed") body = this._seedForm(m.seed);
+    if (m.type === "log") body = this._logView(m.id);
     el.innerHTML = `<div class="modal" data-action="backdrop"><div class="dialog">${body}</div></div>`;
     this._fillImages(el);
   }
 
+  _rowsFor(location) {
+    for (const m of this._data.maps || []) {
+      const area = m.areas.find((a) => a.location === location);
+      if (area && area.rows) return Array.from({ length: area.rows }, (_, i) => String(i + 1));
+    }
+    return [];
+  }
+
+  _seedLabel(seed) {
+    return seed.variety ? `${seed.name} – ${seed.variety}` : seed.name;
+  }
+
   _editForm(p) {
     const s = this._data.settings;
+    const seeds = this._data.seeds || [];
     const dl = (id, list) => `<datalist id="${id}">${list.map((v) => `<option value="${esc(v)}">`).join("")}</datalist>`;
     const text = (key, label, extra = "") =>
       `<label>${label}<input name="${key}" value="${esc(p[key] ?? "")}" ${extra}></label>`;
     const date = (key, label) => `<label>${label}<input type="date" name="${key}" value="${esc(p[key] ?? "")}"></label>`;
+    const select = (key, label, options) =>
+      `<label>${label}<select name="${key}">${Object.entries(options)
+        .map(([k, v]) => `<option value="${k}" ${String(p[key] ?? "") === k ? "selected" : ""}>${v}</option>`)
+        .join("")}</select></label>`;
     const sp = p.self_pollinating === true ? "yes" : p.self_pollinating === false ? "no" : "";
+    const seed = seeds.find((x) => x.id === p.variety_id);
     return `<h2>${p.id ? "Redigera " + esc(p.name) : "Ny planta"}</h2>
       <form id="plant-form" class="grid" autocomplete="off">
+        <label class="full">Sort från fröbanken
+          <select name="variety_id" data-action="pick-seed">
+            <option value="">– Ingen (fyll i själv) –</option>
+            ${seeds.map((x) => `<option value="${x.id}" ${x.id === p.variety_id ? "selected" : ""}>${esc(this._seedLabel(x))}</option>`).join("")}
+          </select></label>
+        <div class="full variety" id="seed-info" style="font-size:13px">${seed ? this._seedSummary(seed) : ""}</div>
         ${text("name", "Namn *", 'required placeholder="t.ex. Tomat"')}
         ${text("variety", "Sort", 'placeholder="t.ex. Gardener\'s Delight"')}
         ${text("category", "Kategori", 'list="dl-cat"')}
-        ${text("location", "Plats", 'list="dl-loc"')}
         <label>Självpollinerande
           <select name="self_pollinating">
             <option value="" ${sp === "" ? "selected" : ""}>Vet ej</option>
             <option value="yes" ${sp === "yes" ? "selected" : ""}>Ja</option>
             <option value="no" ${sp === "no" ? "selected" : ""}>Nej</option>
           </select></label>
-        <label>Status<select name="status">${Object.entries(STATUS)
-          .map(([k, v]) => `<option value="${k}" ${p.status === k ? "selected" : ""}>${v}</option>`)
-          .join("")}</select></label>
-        <h3>Inköp</h3>
-        ${text("shop", "Köps hos", 'list="dl-shop"')}
-        <label>Köpstatus<select name="purchase_status">${Object.entries(PURCHASE)
-          .map(([k, v]) => `<option value="${k}" ${p.purchase_status === k ? "selected" : ""}>${v}</option>`)
-          .join("")}</select></label>
+        ${select("status", "Status", STATUS)}
+        <label>Säsong (år)<input type="number" name="year" min="1900" max="3000" value="${esc(p.year ?? this._year)}" required></label>
+        <h3>Sådd och plats</h3>
+        ${select("sowing_method", "Sådd hur", { "": "Vet ej", ...SOWING })}
+        ${text("sow_location", "Sådd var", 'list="dl-loc" placeholder="t.ex. Inomhus"')}
+        ${text("location", "Odlingsplats (bädd)", 'list="dl-loc" data-action="pick-location" placeholder="Kan väljas senare"')}
+        ${text("row", "Rad i bädden", 'list="dl-row" placeholder="t.ex. 2"')}
         <h3>Datum</h3>
         ${date("planned_sow_date", "Planerad sådd")}
         ${date("sown_date", "Sådd")}
+        ${date("emerged_date", "Uppkomst")}
         ${date("planted_date", "Utplanterad")}
         ${date("expected_harvest_date", "Förväntad skörd")}
+        ${date("harvested_date", "Skördad")}
         <h3>Mängd och skörd</h3>
-        <label>Säsong (år)<input type="number" name="year" min="1900" max="3000" value="${esc(p.year ?? this._year)}" required></label>
-        <span></span>
         <label>Mängd<input type="number" step="any" min="0" name="quantity" value="${esc(p.quantity ?? "")}" placeholder="t.ex. 12"></label>
         <label>Enhet<input name="quantity_unit" list="dl-qty" value="${esc(p.quantity_unit ?? "st")}"></label>
         <label>Skörd<input type="number" step="any" min="0" name="harvest_amount" value="${esc(p.harvest_amount ?? "")}" placeholder="t.ex. 4,5"></label>
         <label>Enhet<input name="harvest_unit" list="dl-harvest" value="${esc(p.harvest_unit ?? "kg")}"></label>
-        ${dl("dl-qty", QTY_UNITS)}${dl("dl-harvest", HARVEST_UNITS)}
+        <h3>Hur gick det?</h3>
+        ${select("result_rating", "Betyg", RATINGS)}
+        <span></span>
+        <label class="full">Resultat och lärdomar<textarea name="result_notes" rows="2" placeholder="t.ex. dålig groning, sådde för tidigt">${esc(p.result_notes ?? "")}</textarea></label>
+        <h3>Lagring</h3>
+        ${select("storage_rating", "Lagringsbetyg", RATINGS)}
+        <label>Höll i (månader)<input type="number" step="any" min="0" name="storage_months" value="${esc(p.storage_months ?? "")}"></label>
+        <label class="full">Hur lagrades den, hur höll den?<textarea name="storage_notes" rows="2" placeholder="t.ex. jordkällare i sand">${esc(p.storage_notes ?? "")}</textarea></label>
+        <h3>Inköp</h3>
+        ${text("shop", "Köps hos", 'list="dl-shop"')}
+        ${select("purchase_status", "Köpstatus", PURCHASE)}
         <h3>Vattning</h3>
         <label>Vattna var … dag<input type="number" min="1" max="60" name="watering_interval_days" value="${esc(p.watering_interval_days ?? "")}" placeholder="t.ex. 3"></label>
         ${date("last_watered", "Senast vattnad")}
         <label class="full">Anteckningar<textarea name="notes" rows="3">${esc(p.notes ?? "")}</textarea></label>
         ${dl("dl-cat", s.categories || [])}${dl("dl-loc", s.locations || [])}${dl("dl-shop", s.shops || [])}
+        ${dl("dl-qty", QTY_UNITS)}${dl("dl-harvest", HARVEST_UNITS)}
+        <datalist id="dl-row">${this._rowsFor(p.location).map((r) => `<option value="${r}">`).join("")}</datalist>
       </form>
       <div class="error" id="form-error"></div>
       <div class="footer">
@@ -672,6 +805,92 @@ class OdlingsplanCard extends HTMLElement {
         <button class="btn" data-action="close">Avbryt</button>
         <button class="btn primary" data-action="save">Spara</button>
       </div>`;
+  }
+
+  _seedSummary(seed) {
+    const parts = [
+      seed.sowing_method ? SOWING[seed.sowing_method] : "",
+      seed.sow_period ? `Såtid ${esc(seed.sow_period)}` : "",
+      seed.germination_days_min || seed.germination_days_max
+        ? `Groning ${[seed.germination_days_min, seed.germination_days_max].filter(Boolean).join("–")} d`
+        : "",
+      seed.days_to_maturity ? `Utveckling ${seed.days_to_maturity} d från ${seed.maturity_from === "plant" ? "utplantering" : "sådd"}` : "",
+      seed.plant_spacing_cm ? `${seed.plant_spacing_cm} cm mellan plantor` : "",
+      seed.row_spacing_cm ? `${seed.row_spacing_cm} cm mellan rader` : "",
+    ].filter(Boolean);
+    return parts.join(" · ") + (seed.sowing_instructions ? `<br>${esc(seed.sowing_instructions)}` : "");
+  }
+
+  _seedForm(x) {
+    const text = (key, label, extra = "") =>
+      `<label>${label}<input name="${key}" value="${esc(x[key] ?? "")}" ${extra}></label>`;
+    const numIn = (key, label, ph = "") =>
+      `<label>${label}<input type="number" min="0" name="${key}" value="${esc(x[key] ?? "")}" placeholder="${ph}"></label>`;
+    const select = (key, label, options) =>
+      `<label>${label}<select name="${key}">${Object.entries(options)
+        .map(([k, v]) => `<option value="${k}" ${String(x[key] ?? "") === k ? "selected" : ""}>${v}</option>`)
+        .join("")}</select></label>`;
+    const sp = x.self_pollinating === true ? "yes" : x.self_pollinating === false ? "no" : "";
+    const s = this._data.settings;
+    return `<h2>${x.id ? "Redigera sort" : "Ny sort i fröbanken"}</h2>
+      <form id="seed-form" class="grid" autocomplete="off">
+        ${text("name", "Gröda *", 'required placeholder="t.ex. Morot"')}
+        ${text("variety", "Sort", 'placeholder="t.ex. Nantes 2"')}
+        ${text("category", "Kategori", 'list="dl-cat"')}
+        <label>Självpollinerande<select name="self_pollinating">
+          <option value="" ${sp === "" ? "selected" : ""}>Vet ej</option>
+          <option value="yes" ${sp === "yes" ? "selected" : ""}>Ja</option>
+          <option value="no" ${sp === "no" ? "selected" : ""}>Nej</option></select></label>
+        <h3>Sådd</h3>
+        ${select("sowing_method", "Försådd eller direktsådd", { "": "Vet ej", ...SOWING })}
+        ${text("sow_period", "Såtid", 'placeholder="t.ex. mars–april"')}
+        <label class="full">Så här sås den<textarea name="sowing_instructions" rows="3" placeholder="t.ex. 1 cm djupt, 20 °C, ljus vid groning">${esc(x.sowing_instructions ?? "")}</textarea></label>
+        ${numIn("plant_spacing_cm", "Avstånd mellan plantor (cm)")}
+        ${numIn("row_spacing_cm", "Avstånd mellan rader (cm)")}
+        <h3>Tider</h3>
+        ${numIn("germination_days_min", "Groningstid från (dagar)", "t.ex. 7")}
+        ${numIn("germination_days_max", "Groningstid till (dagar)", "t.ex. 14")}
+        ${numIn("days_to_maturity", "Utvecklingstid (dagar)", "t.ex. 80")}
+        ${select("maturity_from", "Räknas från", { sow: "Sådd", plant: "Utplantering" })}
+        <h3>Övrigt</h3>
+        ${text("shop", "Köps hos", 'list="dl-shop"')}
+        <span></span>
+        <label class="full">Anteckningar<textarea name="notes" rows="2">${esc(x.notes ?? "")}</textarea></label>
+        <datalist id="dl-cat">${(s.categories || []).map((v) => `<option value="${esc(v)}">`).join("")}</datalist>
+        <datalist id="dl-shop">${(s.shops || []).map((v) => `<option value="${esc(v)}">`).join("")}</datalist>
+      </form>
+      <div class="error" id="form-error"></div>
+      <div class="footer">
+        ${x.id ? `<button class="btn danger" data-action="seed-delete" data-id="${x.id}">Ta bort</button>` : ""}
+        <span class="spacer"></span>
+        <button class="btn" data-action="close">Avbryt</button>
+        <button class="btn primary" data-action="seed-save">Spara</button>
+      </div>`;
+  }
+
+  _logView(id) {
+    const p = this._plant(id);
+    if (!p) return `<div class="empty">Plantan finns inte längre.</div><div class="footer"><button class="btn" data-action="close">Stäng</button></div>`;
+    const events = [...(p.events || [])].reverse();
+    return `<h2>Logg: ${esc(p.name)}${p.variety ? ` <span class="variety">${esc(p.variety)}</span>` : ""}</h2>
+      <div class="inline">
+        <select id="ev-type">${Object.entries(EVENTS).map(([k, v]) => `<option value="${k}">${v}</option>`).join("")}</select>
+        <input id="ev-date" type="date" value="${todayIso()}">
+        <input id="ev-note" placeholder="Anteckning (valfritt)" style="flex:1 1 160px">
+        <button class="btn primary" data-action="ev-add" data-id="${p.id}">Logga</button>
+      </div>
+      ${
+        events.length
+          ? `<table><tbody>${events
+              .map(
+                (e) => `<tr><td style="width:110px">${fmtDate(e.date)}</td><td style="width:130px"><b>${EVENTS[e.type] || e.type}</b></td>
+                  <td>${esc(e.note)}</td>
+                  <td style="width:44px"><button class="icon" title="Ta bort" data-action="ev-delete" data-id="${p.id}" data-event="${e.id}">✕</button></td></tr>`
+              )
+              .join("")}</tbody></table>`
+          : `<div class="empty">Inga händelser än. Sådd, utplantering och skörd fyller även i datumen på plantan.</div>`
+      }
+      <div class="footer"><button class="btn" data-action="close">Stäng</button></div>`;
   }
 
   _photosView(id) {
@@ -710,24 +929,35 @@ class OdlingsplanCard extends HTMLElement {
         <button class="btn" data-action="back" data-id="${m.id}">Tillbaka</button></div>`;
   }
 
-  _readForm() {
-    const form = this.shadowRoot.querySelector("#plant-form");
-    const fd = new FormData(form);
+  _formData(selector) {
+    const fd = new FormData(this.shadowRoot.querySelector(selector));
     const data = {};
     for (const [k, v] of fd.entries()) data[k] = typeof v === "string" ? v.trim() : v;
-    data.self_pollinating = data.self_pollinating === "yes" ? true : data.self_pollinating === "no" ? false : null;
-    for (const k of ["planned_sow_date", "sown_date", "planted_date", "expected_harvest_date", "last_watered"]) {
-      if (!data[k]) data[k] = null;
+    if ("self_pollinating" in data) {
+      data.self_pollinating = data.self_pollinating === "yes" ? true : data.self_pollinating === "no" ? false : null;
     }
-    data.watering_interval_days = data.watering_interval_days ? Number(data.watering_interval_days) : null;
-    data.year = Number(data.year) || this._year;
-    for (const k of ["quantity", "harvest_amount"]) data[k] = data[k] === "" ? null : Number(String(data[k]).replace(",", "."));
+    for (const [k, v] of Object.entries(data)) if (v === "") data[k] = null;
     return data;
   }
+
+  _readForm() {
+    const data = this._formData("#plant-form");
+    data.year = Number(data.year) || this._year;
+    for (const k of ["name", "variety", "category", "location", "row", "sow_location", "shop", "notes", "result_notes", "storage_notes", "quantity_unit", "harvest_unit"]) {
+      if (data[k] === null) data[k] = "";
+    }
+    return data;
+  }
+
 
   // ------------------------------------------------------------ events
 
   _onInput(e) {
+    if (e.target.dataset.action === "pick-location") {
+      const dlRow = this.shadowRoot.querySelector("#dl-row");
+      if (dlRow) dlRow.innerHTML = this._rowsFor(e.target.value.trim()).map((r) => `<option value="${r}">`).join("");
+      return;
+    }
     if (e.target.id === "draw-location" && this._draw) {
       this._draw.location = e.target.value;
       return;
@@ -752,6 +982,23 @@ class OdlingsplanCard extends HTMLElement {
         plant_id: t.dataset.id,
         plant: { purchase_status: t.checked ? "bought" : "to_buy" },
       });
+      return;
+    }
+    if (t.dataset.action === "pick-seed") {
+      const seed = (this._data.seeds || []).find((x) => x.id === t.value);
+      const form = this.shadowRoot.querySelector("#plant-form");
+      this.shadowRoot.querySelector("#seed-info").innerHTML = seed ? this._seedSummary(seed) : "";
+      if (!seed) return;
+      const set = (name, value) => {
+        const field = form.querySelector(`[name=${name}]`);
+        if (field && value !== undefined && value !== null && value !== "") field.value = value;
+      };
+      set("name", seed.name);
+      form.querySelector("[name=variety]").value = seed.variety || "";
+      set("category", seed.category);
+      set("shop", seed.shop);
+      set("sowing_method", seed.sowing_method);
+      set("self_pollinating", seed.self_pollinating === true ? "yes" : seed.self_pollinating === false ? "no" : "");
       return;
     }
     if (t.dataset.action === "year") {
@@ -833,6 +1080,7 @@ class OdlingsplanCard extends HTMLElement {
             purchase_status: "to_buy",
             category: this._filter.category || "",
             location: el.dataset.location || "",
+            row: el.dataset.row || "",
             year: this._year,
           },
         });
@@ -913,6 +1161,88 @@ class OdlingsplanCard extends HTMLElement {
       }
       case "menu":
         break;
+      case "log":
+        this._openModal({ type: "log", id });
+        break;
+      case "ev-add": {
+        const root = this.shadowRoot;
+        await this._ws({
+          type: "odlingsplan/event/add",
+          plant_id: id,
+          event: {
+            type: root.querySelector("#ev-type").value,
+            date: root.querySelector("#ev-date").value || null,
+            note: root.querySelector("#ev-note").value,
+          },
+        });
+        break;
+      }
+      case "ev-delete":
+        await this._ws({ type: "odlingsplan/event/delete", plant_id: id, event_id: el.dataset.event });
+        break;
+      case "seed-new":
+        this._openModal({ type: "seed", seed: { maturity_from: "sow" } });
+        break;
+      case "seed-edit":
+        this._openModal({ type: "seed", seed: { ...(this._data.seeds || []).find((x) => x.id === id) } });
+        break;
+      case "seed-toggle":
+        this._openSeed = this._openSeed === id ? null : id;
+        this._render();
+        break;
+      case "seed-plant": {
+        const x = (this._data.seeds || []).find((y) => y.id === id);
+        this._openModal({
+          type: "edit",
+          plant: {
+            variety_id: x.id,
+            name: x.name,
+            variety: x.variety,
+            category: x.category,
+            shop: x.shop,
+            sowing_method: x.sowing_method,
+            self_pollinating: x.self_pollinating,
+            status: "planned",
+            purchase_status: "to_buy",
+            year: this._year,
+          },
+        });
+        break;
+      }
+      case "seed-save": {
+        const form = this.shadowRoot.querySelector("#seed-form");
+        if (!form.reportValidity()) return;
+        const seed = this._formData("#seed-form");
+        for (const k of ["name", "variety", "category", "shop", "sow_period", "sowing_instructions", "notes"]) {
+          if (seed[k] === null) seed[k] = "";
+        }
+        try {
+          await this._hass.callWS({ type: "odlingsplan/seed/save", seed_id: this._modal.seed.id, seed });
+          this._closeModal();
+        } catch (err) {
+          this.shadowRoot.querySelector("#form-error").textContent = err.message || String(err);
+        }
+        break;
+      }
+      case "seed-delete":
+        if (!el.dataset.confirm) {
+          el.dataset.confirm = "1";
+          el.textContent = "Säker? Tryck igen";
+          return;
+        }
+        await this._ws({ type: "odlingsplan/seed/delete", seed_id: id });
+        this._closeModal();
+        break;
+      case "area-rows": {
+        const m = this._currentMap();
+        const rows = Number(this.shadowRoot.querySelector("#area-rows").value) || 0;
+        const dir = this.shadowRoot.querySelector("#area-dir")?.checked ? 1 : 0;
+        await this._saveAreas(
+          m,
+          m.areas.map((a) => (a.id === el.dataset.area ? { ...a, rows, row_direction: dir } : a))
+        );
+        break;
+      }
       case "copy": {
         const p = this._plant(id);
         const year = (p.year || thisYear()) + 1;

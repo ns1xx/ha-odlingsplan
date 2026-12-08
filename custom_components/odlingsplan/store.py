@@ -27,36 +27,90 @@ from .const import (
 
 _LOGGER = logging.getLogger(__name__)
 
-DATE_FIELDS = (
-    "planned_sow_date",
-    "sown_date",
-    "planted_date",
-    "expected_harvest_date",
-    "last_watered",
-)
-TEXT_FIELDS = (
-    "name",
-    "variety",
-    "category",
-    "location",
-    "shop",
-    "notes",
-    "quantity_unit",
-    "harvest_unit",
-)
-NUMBER_FIELDS = ("quantity", "harvest_amount")
+PLANT_FIELDS: dict[str, str] = {
+    "name": "text",
+    "variety": "text",
+    "variety_id": "id",
+    "category": "text",
+    "location": "text",
+    "row": "text",
+    "sow_location": "text",
+    "shop": "text",
+    "notes": "text",
+    "self_pollinating": "bool3",
+    "sowing_method": "sowing_method",
+    "status": "status",
+    "purchase_status": "purchase",
+    "planned_sow_date": "date",
+    "sown_date": "date",
+    "emerged_date": "date",
+    "planted_date": "date",
+    "expected_harvest_date": "date",
+    "harvested_date": "date",
+    "last_watered": "date",
+    "watering_interval_days": "int",
+    "year": "year",
+    "quantity": "number",
+    "quantity_unit": "text",
+    "harvest_amount": "number",
+    "harvest_unit": "text",
+    "result_rating": "rating",
+    "result_notes": "text",
+    "storage_rating": "rating",
+    "storage_months": "number",
+    "storage_notes": "text",
+}
+SEED_FIELDS: dict[str, str] = {
+    "name": "text",
+    "variety": "text",
+    "category": "text",
+    "shop": "text",
+    "self_pollinating": "bool3",
+    "sowing_method": "sowing_method",
+    "sow_period": "text",
+    "sowing_instructions": "text",
+    "germination_days_min": "int",
+    "germination_days_max": "int",
+    "days_to_maturity": "int",
+    "maturity_from": "maturity_from",
+    "plant_spacing_cm": "int",
+    "row_spacing_cm": "int",
+    "notes": "text",
+}
+ENUMS = {
+    "status": STATUSES,
+    "purchase": PURCHASE_STATUSES,
+    "sowing_method": ["pre", "direct"],
+    "maturity_from": ["sow", "plant"],
+}
 COPY_FIELDS = (
     "name",
     "variety",
+    "variety_id",
     "category",
     "location",
+    "sow_location",
     "self_pollinating",
+    "sowing_method",
     "shop",
     "watering_interval_days",
     "quantity",
     "quantity_unit",
     "harvest_unit",
 )
+
+# Event types and the date field (and status) each one fills in.
+EVENT_TYPES = {
+    "sown": ("sown_date", "sown"),
+    "emerged": ("emerged_date", None),
+    "transplanted": (None, None),
+    "planted": ("planted_date", "planted"),
+    "weeded": (None, None),
+    "fertilized": (None, None),
+    "harvested": ("harvested_date", "harvested"),
+    "other": (None, None),
+}
+STATUS_ORDER = {status: i for i, status in enumerate(STATUSES)}
 
 
 def parse_date(value: Any) -> date | None:
@@ -71,77 +125,115 @@ def parse_date(value: Any) -> date | None:
         return None
 
 
+def _clean_value(kind: str, value: Any) -> Any:
+    """Normalise one value of the given kind. Returns ... to skip invalid input."""
+    if kind == "text":
+        return str(value or "").strip()
+    if kind == "id":
+        return str(value).strip() if value else None
+    if kind == "date":
+        parsed = parse_date(value)
+        return parsed.isoformat() if parsed else None
+    if kind == "bool3":
+        return None if value is None or value == "" else bool(value)
+    if kind in ("int", "number", "rating", "year"):
+        if value in (None, ""):
+            return None
+        try:
+            number = float(str(value).replace(",", "."))
+        except (TypeError, ValueError):
+            return None
+        if number < 0:
+            return None
+        if kind == "int":
+            return int(number) if number >= 1 else None
+        if kind == "rating":
+            return int(number) if 1 <= number <= 5 else None
+        if kind == "year":
+            return int(number) if 1900 < number < 3000 else ...
+        return int(number) if number.is_integer() else number
+    if kind in ENUMS:
+        if value in ENUMS[kind]:
+            return value
+        if kind in ("sowing_method", "maturity_from") and not value:
+            return None
+        return ...
+    return ...
+
+
+def clean_input(data: dict[str, Any], spec: dict[str, str]) -> dict[str, Any]:
+    """Validate and normalise user supplied fields according to a spec."""
+    out: dict[str, Any] = {}
+    for key, kind in spec.items():
+        if key in data:
+            value = _clean_value(kind, data[key])
+            if value is not ...:
+                out[key] = value
+    return out
+
+
+def clean_plant_input(data: dict[str, Any]) -> dict[str, Any]:
+    """Validate plant fields."""
+    return clean_input(data, PLANT_FIELDS)
+
+
+PLANT_DEFAULTS: dict[str, Any] = {
+    **{key: ("" if kind == "text" else None) for key, kind in PLANT_FIELDS.items()},
+    "status": STATUS_PLANNED,
+    "purchase_status": PURCHASE_TO_BUY,
+    "quantity_unit": "st",
+    "harvest_unit": "kg",
+}
+
+
 def new_plant(data: dict[str, Any]) -> dict[str, Any]:
     """Return a plant dict with all fields present."""
     plant: dict[str, Any] = {
         "id": uuid.uuid4().hex[:12],
-        "name": "",
-        "variety": "",
-        "category": "",
-        "location": "",
-        "self_pollinating": None,
-        "shop": "",
-        "purchase_status": PURCHASE_TO_BUY,
-        "status": STATUS_PLANNED,
-        "planned_sow_date": None,
-        "sown_date": None,
-        "planted_date": None,
-        "expected_harvest_date": None,
-        "watering_interval_days": None,
-        "last_watered": None,
-        "notes": "",
+        **PLANT_DEFAULTS,
         "year": dt_util.now().year,
-        "quantity": None,
-        "quantity_unit": "st",
-        "harvest_amount": None,
-        "harvest_unit": "kg",
         "photos": [],
+        "events": [],
         "created": dt_util.now().isoformat(),
     }
     plant.update(clean_plant_input(data))
     return plant
 
 
-def clean_plant_input(data: dict[str, Any]) -> dict[str, Any]:
-    """Validate and normalise user supplied plant fields."""
-    out: dict[str, Any] = {}
-    for key in TEXT_FIELDS:
-        if key in data:
-            out[key] = str(data[key] or "").strip()
-    for key in DATE_FIELDS:
-        if key in data:
-            parsed = parse_date(data[key])
-            out[key] = parsed.isoformat() if parsed else None
-    if "self_pollinating" in data:
-        value = data["self_pollinating"]
-        out["self_pollinating"] = None if value is None else bool(value)
-    if "watering_interval_days" in data:
-        value = data["watering_interval_days"]
-        try:
-            interval = int(value) if value not in (None, "") else None
-        except (TypeError, ValueError):
-            interval = None
-        out["watering_interval_days"] = interval if interval and interval > 0 else None
-    for key in NUMBER_FIELDS:
-        if key in data:
-            try:
-                number = float(data[key]) if data[key] not in (None, "") else None
-            except (TypeError, ValueError):
-                number = None
-            if number is not None and number.is_integer():
-                number = int(number)
-            out[key] = number if number is None or number >= 0 else None
-    if "year" in data:
-        try:
-            year = int(data["year"])
-        except (TypeError, ValueError):
-            year = None
-        if year and 1900 < year < 3000:
-            out["year"] = year
-    if data.get("status") in STATUSES:
-        out["status"] = data["status"]
-    if data.get("purchase_status") in PURCHASE_STATUSES:
-        out["purchase_status"] = data["purchase_status"]
+def new_seed(data: dict[str, Any]) -> dict[str, Any]:
+    """Return a seed (variety) dict with all fields present."""
+    seed: dict[str, Any] = {
+        "id": uuid.uuid4().hex[:12],
+        **{key: ("" if kind == "text" else None) for key, kind in SEED_FIELDS.items()},
+        "created": dt_util.now().isoformat(),
+    }
+    seed.update(clean_input(data, SEED_FIELDS))
+    return seed
+
+
+def expected_dates(plant: dict[str, Any], seed: dict[str, Any] | None) -> dict[str, Any]:
+    """Work out expected emergence and harvest from the variety's times."""
+    out: dict[str, Any] = {
+        "expected_emergence_from": None,
+        "expected_emergence_to": None,
+        "expected_harvest": plant.get("expected_harvest_date"),
+    }
+    if not seed:
+        return out
+    sown = parse_date(plant.get("sown_date"))
+    gmin, gmax = seed.get("germination_days_min"), seed.get("germination_days_max")
+    if sown and not plant.get("emerged_date") and (gmin or gmax):
+        out["expected_emergence_from"] = (sown + timedelta(days=gmin or gmax)).isoformat()
+        out["expected_emergence_to"] = (sown + timedelta(days=gmax or gmin)).isoformat()
+    days = seed.get("days_to_maturity")
+    if days and not out["expected_harvest"]:
+        start = (
+            parse_date(plant.get("planted_date"))
+            if seed.get("maturity_from") == "plant"
+            else sown
+        )
+        if start:
+            out["expected_harvest"] = (start + timedelta(days=days)).isoformat()
     return out
 
 
@@ -185,10 +277,10 @@ class OdlingsplanStore:
         self.plants = {p["id"]: p for p in data.get("plants", [])}
         for plant in self.plants.values():
             plant.setdefault("year", guess_year(plant))
-            plant.setdefault("quantity", None)
-            plant.setdefault("quantity_unit", "st")
-            plant.setdefault("harvest_amount", None)
-            plant.setdefault("harvest_unit", "kg")
+            plant.setdefault("events", [])
+            for key, value in PLANT_DEFAULTS.items():
+                plant.setdefault(key, value)
+        self.seeds: dict[str, dict[str, Any]] = {s["id"]: s for s in data.get("seeds", [])}
         self.maps: list[dict[str, Any]] = data.get("maps", [])
         self.settings = data.get("settings") or {
             "categories": list(DEFAULT_CATEGORIES),
@@ -201,6 +293,7 @@ class OdlingsplanStore:
             "plants": list(self.plants.values()),
             "settings": self.settings,
             "maps": self.maps,
+            "seeds": list(self.seeds.values()),
         }
 
     @callback
@@ -230,9 +323,24 @@ class OdlingsplanStore:
         plants = []
         for plant in self.plants.values():
             nxt = next_watering(plant)
-            plants.append({**plant, "next_watering": nxt.isoformat() if nxt else None})
+            plants.append(
+                {
+                    **plant,
+                    "next_watering": nxt.isoformat() if nxt else None,
+                    **expected_dates(plant, self.seeds.get(plant.get("variety_id") or "")),
+                }
+            )
         plants.sort(key=lambda p: (p.get("category") or "~", p.get("name", "").lower()))
-        return {"plants": plants, "settings": self.settings, "maps": self.maps}
+        seeds = sorted(
+            self.seeds.values(),
+            key=lambda s: (s.get("category") or "~", s["name"].lower(), s["variety"].lower()),
+        )
+        return {
+            "plants": plants,
+            "settings": self.settings,
+            "maps": self.maps,
+            "seeds": seeds,
+        }
 
     def find(self, key: str) -> dict[str, Any] | None:
         """Find a plant by id or (case insensitive) name."""
@@ -311,11 +419,17 @@ class OdlingsplanStore:
                 location = str(area.get("location") or "").strip()
                 if len(points) < 3 or not location:
                     continue
+                try:
+                    rows = int(area.get("rows") or 0)
+                except (TypeError, ValueError):
+                    rows = 0
                 areas.append(
                     {
                         "id": area.get("id") or uuid.uuid4().hex[:8],
                         "location": location,
                         "points": points,
+                        "rows": max(0, min(rows, 50)),
+                        "row_direction": 1 if area.get("row_direction") else 0,
                     }
                 )
                 if location not in self.settings.setdefault("locations", []):
@@ -335,6 +449,63 @@ class OdlingsplanStore:
         self.maps.remove(garden_map)
         await self._async_changed()
         return garden_map
+
+    # ----------------------------------------------------------- events
+
+    async def async_add_event(self, plant_id: str, event: dict[str, Any]) -> dict[str, Any]:
+        """Log an event (sown, emerged, weeded...). Fills in dates and status."""
+        plant = self.plants[plant_id]
+        kind = event.get("type")
+        if kind not in EVENT_TYPES:
+            raise ValueError(f"Okänd händelse: {kind}")
+        day = parse_date(event.get("date")) or dt_util.now().date()
+        entry = {
+            "id": uuid.uuid4().hex[:8],
+            "type": kind,
+            "date": day.isoformat(),
+            "note": str(event.get("note") or "").strip(),
+        }
+        plant.setdefault("events", []).append(entry)
+        plant["events"].sort(key=lambda e: e["date"])
+        field, status = EVENT_TYPES[kind]
+        if field and not plant.get(field):
+            plant[field] = entry["date"]
+        if status and STATUS_ORDER[status] > STATUS_ORDER.get(plant.get("status"), 0):
+            plant["status"] = status
+        await self._async_changed()
+        return entry
+
+    async def async_delete_event(self, plant_id: str, event_id: str) -> None:
+        """Remove an event (dates it filled in are kept)."""
+        plant = self.plants[plant_id]
+        plant["events"] = [e for e in plant.get("events", []) if e["id"] != event_id]
+        await self._async_changed()
+
+    # ----------------------------------------------------------- seeds
+
+    async def async_save_seed(self, seed_id: str | None, data: dict[str, Any]) -> dict[str, Any]:
+        """Create or update a variety in the seed bank."""
+        if seed_id:
+            seed = self.seeds[seed_id]
+            seed.update(clean_input(data, SEED_FIELDS))
+        else:
+            seed = new_seed(data)
+            self.seeds[seed["id"]] = seed
+        if not seed["name"]:
+            if not seed_id:
+                del self.seeds[seed["id"]]
+            raise ValueError("Namn saknas")
+        self._remember_choices(seed)
+        await self._async_changed()
+        return seed
+
+    async def async_delete_seed(self, seed_id: str) -> None:
+        """Delete a variety. Plants keep their copied details."""
+        self.seeds.pop(seed_id)
+        for plant in self.plants.values():
+            if plant.get("variety_id") == seed_id:
+                plant["variety_id"] = None
+        await self._async_changed()
 
     async def async_delete(self, plant_id: str) -> dict[str, Any]:
         """Delete a plant. Photos on disk are kept."""
@@ -373,6 +544,7 @@ class OdlingsplanStore:
         for field, key in (
             ("category", "categories"),
             ("location", "locations"),
+            ("sow_location", "locations"),
             ("shop", "shops"),
         ):
             value = plant.get(field)

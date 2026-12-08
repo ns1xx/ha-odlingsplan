@@ -88,6 +88,9 @@ class StatusSensor(PlantEntity, SensorEntity):
             "variety": p.get("variety"),
             "category": p.get("category"),
             "location": p.get("location"),
+            "row": p.get("row"),
+            "sow_location": p.get("sow_location"),
+            "sowing_method": p.get("sowing_method"),
             "self_pollinating": p.get("self_pollinating"),
             "shop": p.get("shop"),
             "purchase_status": p.get("purchase_status"),
@@ -95,6 +98,9 @@ class StatusSensor(PlantEntity, SensorEntity):
             "sown_date": p.get("sown_date"),
             "planted_date": p.get("planted_date"),
             "expected_harvest_date": p.get("expected_harvest_date"),
+            "emerged_date": p.get("emerged_date"),
+            "harvested_date": p.get("harvested_date"),
+            "year": p.get("year"),
             "photo_count": len(p.get("photos", [])),
         }
 

@@ -12,6 +12,10 @@ En odlingsplan och kalender för trädgården, direkt i Home Assistant.
 - **Säsonger**: varje planta hör till ett år. Byt år överst, och tryck "Odla igen <nästa år>" för att planera samma planta nästa säsong.
 - **Mängd och skörd**: hur mycket du odlar (t.ex. 12 plantor, 3 m², 2 rader) och hur mycket du skördade (t.ex. 4,5 kg).
 - **Historik**: tabell per år med vad som odlades var, hur mycket och total skörd.
+- **Fröbank**: beskriv varje sort en gång, med såanvisning, försådd eller direktsådd, såtid, avstånd, groningstid och utvecklingstid. Välj sorten när du lägger till en planta, så fylls uppgifterna i och väntad uppkomst och skörd räknas ut. Under 📈 ser du hur sorten gått alla år.
+- **Händelselogg** (📝) per planta: sådd, uppkomst, omplantering, utplantering, ogräsrensning, gödsling, skörd och annat, med datum och anteckning. Sådd, uppkomst, utplantering och skörd fyller i datumen och flyttar statusen framåt. Allt syns i kalendern.
+- **Sådd var** och **Odlingsplats** är olika fält, så du kan så inomhus innan du bestämt bädd.
+- **Resultat och lagring**: betyg 1–5 och anteckningar om hur det gick, och hur länge och hur bra skörden höll i lagring.
 - **Karta**: ladda upp en flyg- eller satellitbild av tomten, rita ut odlingsplatserna och se vad som odlas var, år för år. Klicka på ett område för att se plantorna där, tidigare års odlingar (bra för växtföljd) och lägga till en ny planta på platsen.
 - **Sidopanel** "Odlingsplan" och ett **kort** (`custom:odlingsplan-card`) för dina dashboards.
 
@@ -35,6 +39,7 @@ Varje planta blir en egen enhet, så du kan lägga den i ett område.
 - `odlingsplan.water`: logga vattning (`plant`: namn eller id, valfritt `date`).
 - `odlingsplan.add_photo`: kopiera en bild från disk till plantan, t.ex. en kamerabild.
 - `odlingsplan.create_timelapse`: gör en mp4 av plantans bilder (`fps`, `width`).
+- `odlingsplan.log_event`: logga en händelse (`type`: sown, emerged, transplanted, planted, weeded, fertilized, harvested eller other).
 - `odlingsplan.set_status`: ändra status eller köpstatus.
 
 ## Installation
@@ -74,7 +79,7 @@ Kortet laddas automatiskt. Om det inte syns direkt: ladda om sidan (rensa cache 
 3. Tryck **Rita odlingsplats**, klicka ut hörnen runt en bädd och tryck **Klar**.
 4. Skriv platsens namn, t.ex. "Pallkrage 1", och tryck **Spara**.
 
-Plantor kopplas till ett område genom fältet **Plats**, så använd samma namn. Du kan ha flera kartor, t.ex. en för tomten och en för växthuset.
+Plantor kopplas till ett område genom fältet **Odlingsplats**, så använd samma namn. Klicka på ett område och ange antal **rader**, så kan du välja rad på varje planta. Fyrkantiga områden (fyra hörn) ritas med radlinjer, och "Vrid raderna" byter riktning. Skördade plantor räknas inte längre som att de växer där, så platsen blir ledig för nästa sådd samma år. Du kan ha flera kartor, t.ex. en för tomten och en för växthuset.
 
 ## Exempel: automationer
 

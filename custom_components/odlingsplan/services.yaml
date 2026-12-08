@@ -57,3 +57,22 @@ set_status:
         select:
           translation_key: purchase_status
           options: [to_buy, bought, not_needed]
+log_event:
+  fields:
+    plant:
+      required: true
+      example: "Tomat"
+      selector:
+        text:
+    type:
+      required: true
+      selector:
+        select:
+          translation_key: event_type
+          options: [sown, emerged, transplanted, planted, weeded, fertilized, harvested, other]
+    date:
+      selector:
+        date:
+    note:
+      selector:
+        text:

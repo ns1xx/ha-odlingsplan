@@ -66,6 +66,18 @@
         "bought": "Köpt",
         "not_needed": "Behövs inte"
       }
+    },
+    "event_type": {
+      "options": {
+        "sown": "Sådd",
+        "emerged": "Uppkomst",
+        "transplanted": "Omplantering",
+        "planted": "Utplantering",
+        "weeded": "Ogräsrensning",
+        "fertilized": "Gödsling",
+        "harvested": "Skörd",
+        "other": "Annat"
+      }
     }
   },
   "services": {
@@ -112,6 +124,28 @@
         "width": {
           "name": "Bredd",
           "description": "Filmens bredd i pixlar (16:9)."
+        }
+      }
+    },
+    "log_event": {
+      "name": "Logga händelse",
+      "description": "Logga t.ex. sådd, uppkomst eller ogräsrensning på en planta.",
+      "fields": {
+        "plant": {
+          "name": "Planta",
+          "description": "Namn eller id."
+        },
+        "type": {
+          "name": "Händelse",
+          "description": "Vad som hände."
+        },
+        "date": {
+          "name": "Datum",
+          "description": "Standard är idag."
+        },
+        "note": {
+          "name": "Anteckning",
+          "description": "Valfri kommentar."
         }
       }
     },
