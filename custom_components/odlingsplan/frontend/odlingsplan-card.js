@@ -1,6 +1,6 @@
 /* Odlingsplan: card and sidebar panel for Home Assistant. No build step needed. */
 
-const VERSION = "0.3.0";
+const VERSION = "0.3.1";
 
 const STATUS = {
   planned: "Planerad",
@@ -507,7 +507,7 @@ class OdlingsplanCard extends HTMLElement {
         html += `<div class="group">${esc(g)}</div>`;
         group = g;
       }
-      const grown = this._data.plants.filter((p) => p.variety_id === x.id).sort((a, b) => b.year - a.year);
+      const grown = this._seedPlants(x);
       const open = this._openSeed === x.id;
       html += `<div class="plant" style="flex-wrap:wrap">
         <div class="thumb">🌰</div>
@@ -517,18 +517,60 @@ class OdlingsplanCard extends HTMLElement {
         </div>
         <div class="actions">
           <button class="icon" title="Odla ${this._year}" data-action="seed-plant" data-id="${x.id}">➕</button>
-          <button class="icon" title="Hur har det gått?" data-action="seed-toggle" data-id="${x.id}">📈</button>
+          <button class="btn" title="Hur har det gått?" data-action="seed-toggle" data-id="${x.id}">📈 Hur gick det?</button>
           <button class="icon" title="Redigera" data-action="seed-edit" data-id="${x.id}">✏️</button>
         </div>
-        ${open ? `<div style="flex-basis:100%">${grown.length ? `<table><thead><tr><th>År</th><th>Plats</th><th>Sådd</th><th>Resultat</th><th>Lagring</th></tr></thead><tbody>${grown
-          .map((p) => `<tr><td>${p.year}</td><td>${esc(p.location || p.sow_location)}${p.row ? ", rad " + esc(p.row) : ""}</td>
-            <td>${p.sowing_method ? SOWING[p.sowing_method] : ""} ${p.sown_date ? fmtShort(p.sown_date) : ""}${p.emerged_date && p.sown_date && daysBetween(p.sown_date, p.emerged_date) >= 0 ? ` (grodde på ${daysBetween(p.sown_date, p.emerged_date)} d)` : ""}</td>
-            <td>${stars(p.result_rating)} ${harvestText(p) ? esc(harvestText(p)) : ""}<br><span class="variety">${esc(p.result_notes)}</span></td>
-            <td>${stars(p.storage_rating)} ${p.storage_months != null ? num(p.storage_months) + " mån" : ""}<br><span class="variety">${esc(p.storage_notes)}</span></td></tr>`)
-          .join("")}</tbody></table>` : `<div class="variety">Inte odlad än.</div>`}</div>` : ""}
+        ${open ? `<div style="flex-basis:100%">${this._seedYears(x, grown)}</div>` : ""}
       </div>`;
     }
     return html;
+  }
+
+  _seedPlants(x) {
+    const lc = (v) => String(v || "").trim().toLowerCase();
+    return this._data.plants
+      .filter(
+        (p) =>
+          p.variety_id === x.id ||
+          (!p.variety_id && lc(p.name) === lc(x.name) && lc(p.variety) === lc(x.variety))
+      )
+      .sort((a, b) => b.year - a.year);
+  }
+
+  _seedYears(x, grown) {
+    const journal = x.journal || [];
+    const extra = (this._extraYears || {})[x.id] || [];
+    const years = [...new Set([thisYear(), ...grown.map((p) => p.year), ...journal.map((j) => j.year), ...extra])]
+      .filter(Boolean)
+      .sort((a, b) => b - a);
+    const plantLine = (p) => `<div class="variety" style="margin:4px 0">
+        🌱 ${esc(p.name)}${p.variety ? " " + esc(p.variety) : ""} · ${esc(p.location || p.sow_location || "ingen plats")}${p.row ? ", rad " + esc(p.row) : ""}
+        ${p.sowing_method ? " · " + SOWING[p.sowing_method] : ""}${p.sown_date ? " · sådd " + fmtShort(p.sown_date) : ""}
+        ${p.emerged_date && p.sown_date && daysBetween(p.sown_date, p.emerged_date) >= 0 ? ` · grodde på ${daysBetween(p.sown_date, p.emerged_date)} d` : ""}
+        ${harvestText(p) ? " · skörd " + esc(harvestText(p)) : ""}
+        ${p.result_rating || p.result_notes ? `<br>Planta: ${stars(p.result_rating)} ${esc(p.result_notes)}` : ""}
+        ${p.storage_rating || p.storage_notes || p.storage_months != null ? `<br>Lagring: ${stars(p.storage_rating)} ${p.storage_months != null ? num(p.storage_months) + " mån " : ""}${esc(p.storage_notes)}` : ""}
+        <button class="icon" title="Redigera plantan" data-action="edit" data-id="${p.id}">✏️</button></div>`;
+    return (
+      years
+        .map((y) => {
+          const entry = journal.find((j) => j.year === y) || {};
+          const plants = grown.filter((p) => p.year === y);
+          return `<div class="group">${y}</div>
+            ${plants.map(plantLine).join("")}
+            <div class="inline">
+              <select data-journal-rating="${x.id}-${y}">${Object.entries(RATINGS)
+                .map(([k, v]) => `<option value="${k}" ${String(entry.rating ?? "") === k ? "selected" : ""}>${v}</option>`)
+                .join("")}</select>
+              <textarea rows="2" style="flex:1 1 220px" data-journal-notes="${x.id}-${y}" placeholder="Hur gick det ${y}? Groning, skörd, smak, lagring…">${esc(entry.notes)}</textarea>
+              <button class="btn primary" data-action="journal-save" data-id="${x.id}" data-year="${y}">Spara ${y}</button>
+            </div>`;
+        })
+        .join("") +
+      `<div class="inline"><span class="variety">Odlade du den ett annat år?</span>
+        <input type="number" min="1900" max="3000" placeholder="År" style="width:90px" data-extra-year="${x.id}">
+        <button class="btn" data-action="journal-add-year" data-id="${x.id}">Lägg till år</button></div>`
+    );
   }
 
   _renderHistory() {
@@ -1186,6 +1228,27 @@ class OdlingsplanCard extends HTMLElement {
       case "seed-edit":
         this._openModal({ type: "seed", seed: { ...(this._data.seeds || []).find((x) => x.id === id) } });
         break;
+      case "journal-save": {
+        const key = `${id}-${el.dataset.year}`;
+        const rating = this.shadowRoot.querySelector(`[data-journal-rating="${key}"]`).value;
+        const notes = this.shadowRoot.querySelector(`[data-journal-notes="${key}"]`).value;
+        await this._ws({
+          type: "odlingsplan/seed/journal",
+          seed_id: id,
+          year: Number(el.dataset.year),
+          rating: rating ? Number(rating) : null,
+          notes,
+        });
+        break;
+      }
+      case "journal-add-year": {
+        const year = Number(this.shadowRoot.querySelector(`[data-extra-year="${id}"]`).value);
+        if (!year || year < 1900 || year > 3000) return;
+        this._extraYears = this._extraYears || {};
+        this._extraYears[id] = [...(this._extraYears[id] || []), year];
+        this._render();
+        break;
+      }
       case "seed-toggle":
         this._openSeed = this._openSeed === id ? null : id;
         this._render();

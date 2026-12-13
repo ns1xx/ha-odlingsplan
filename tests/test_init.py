@@ -219,7 +219,17 @@ async def test_seeds_and_events(hass: HomeAssistant, tmp_path, hass_ws_client):
     assert "Rensade ogräs: Morot" in summaries and "Skördade Morot" in summaries
     assert "Sådde Morot" in summaries
 
-    await ws.send_json({"id": 3, "type": "odlingsplan/seed/delete", "seed_id": seed["id"]})
+    await ws.send_json({"id": 10, "type": "odlingsplan/seed/journal", "seed_id": seed["id"],
+                        "year": 2026, "rating": "4", "notes": "Bra groning, för tätt sådd"})
+    msg = await ws.receive_json()
+    assert msg["success"], msg
+    assert store.seeds[seed["id"]]["journal"] == [{"year": 2026, "rating": 4, "notes": "Bra groning, för tätt sådd"}]
+    await ws.send_json({"id": 11, "type": "odlingsplan/seed/journal", "seed_id": seed["id"],
+                        "year": 2026, "rating": None, "notes": ""})
+    msg = await ws.receive_json()
+    assert msg["success"] and store.seeds[seed["id"]]["journal"] == []
+
+    await ws.send_json({"id": 12, "type": "odlingsplan/seed/delete", "seed_id": seed["id"]})
     msg = await ws.receive_json()
     assert msg["success"]
     assert p["variety_id"] is None

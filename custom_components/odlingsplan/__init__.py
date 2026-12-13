@@ -57,6 +57,7 @@ async def async_setup(hass: HomeAssistant, config: ConfigType) -> bool:
         ws_delete_event,
         ws_save_seed,
         ws_delete_seed,
+        ws_save_journal,
     ):
         websocket_api.async_register_command(hass, command)
     _register_services(hass)
@@ -461,6 +462,30 @@ async def ws_delete_seed(
         return
     await store.async_delete_seed(msg["seed_id"])
     connection.send_result(msg["id"])
+
+
+@websocket_api.websocket_command(
+    {
+        vol.Required("type"): "odlingsplan/seed/journal",
+        vol.Required("seed_id"): str,
+        vol.Required("year"): vol.All(int, vol.Range(min=1900, max=3000)),
+        vol.Optional("rating"): vol.Any(None, int, str),
+        vol.Optional("notes"): vol.Any(None, str),
+    }
+)
+@websocket_api.async_response
+async def ws_save_journal(
+    hass: HomeAssistant, connection: websocket_api.ActiveConnection, msg: dict
+) -> None:
+    """Save how a variety did in one year."""
+    store = _store(hass)
+    if msg["seed_id"] not in store.seeds:
+        connection.send_error(msg["id"], "not_found", "Okänd sort")
+        return
+    journal = await store.async_save_journal(
+        msg["seed_id"], msg["year"], msg.get("rating"), msg.get("notes") or ""
+    )
+    connection.send_result(msg["id"], journal)
 
 
 # ---------------------------------------------------------------- services

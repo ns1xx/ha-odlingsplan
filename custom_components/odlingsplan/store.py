@@ -205,6 +205,7 @@ def new_seed(data: dict[str, Any]) -> dict[str, Any]:
     seed: dict[str, Any] = {
         "id": uuid.uuid4().hex[:12],
         **{key: ("" if kind == "text" else None) for key, kind in SEED_FIELDS.items()},
+        "journal": [],
         "created": dt_util.now().isoformat(),
     }
     seed.update(clean_input(data, SEED_FIELDS))
@@ -281,6 +282,8 @@ class OdlingsplanStore:
             for key, value in PLANT_DEFAULTS.items():
                 plant.setdefault(key, value)
         self.seeds: dict[str, dict[str, Any]] = {s["id"]: s for s in data.get("seeds", [])}
+        for seed in self.seeds.values():
+            seed.setdefault("journal", [])
         self.maps: list[dict[str, Any]] = data.get("maps", [])
         self.settings = data.get("settings") or {
             "categories": list(DEFAULT_CATEGORIES),
@@ -498,6 +501,20 @@ class OdlingsplanStore:
         self._remember_choices(seed)
         await self._async_changed()
         return seed
+
+    async def async_save_journal(
+        self, seed_id: str, year: int, rating: Any, notes: str
+    ) -> list[dict[str, Any]]:
+        """Write how a variety did in a given year. Empty entries are removed."""
+        seed = self.seeds[seed_id]
+        rating = _clean_value("rating", rating)
+        notes = str(notes or "").strip()
+        journal = [e for e in seed.setdefault("journal", []) if e["year"] != year]
+        if rating or notes:
+            journal.append({"year": year, "rating": rating, "notes": notes})
+        seed["journal"] = sorted(journal, key=lambda e: e["year"], reverse=True)
+        await self._async_changed()
+        return seed["journal"]
 
     async def async_delete_seed(self, seed_id: str) -> None:
         """Delete a variety. Plants keep their copied details."""
