@@ -1,6 +1,6 @@
 /* Odlingsplan: card and sidebar panel for Home Assistant. No build step needed. */
 
-const VERSION = "0.4.1";
+const VERSION = "0.4.2";
 
 const STATUS = {
   planned: "Planerad",
@@ -640,7 +640,7 @@ class OdlingsplanCard extends HTMLElement {
           <div class="variety" style="font-size:13px">${this._seedSummary(x) || "Inga uppgifter än"}</div>
         </div>
         <div class="actions">
-          <button class="icon" title="Odla ${this._year}" data-action="seed-plant" data-id="${x.id}">➕</button>
+          <button class="icon" title="Odla den här sorten…" data-action="seed-plant" data-id="${x.id}">➕</button>
           <button class="btn" title="Hur har det gått?" data-action="seed-toggle" data-id="${x.id}">📈 Hur gick det?</button>
           <button class="icon" title="Redigera" data-action="seed-edit" data-id="${x.id}">✏️</button>
         </div>
@@ -991,6 +991,7 @@ class OdlingsplanCard extends HTMLElement {
     if (m.type === "view") body = this._bigView(m);
     if (m.type === "seed") body = this._seedForm(m.seed);
     if (m.type === "log") body = this._logView(m.id);
+    if (m.type === "pick-year") body = this._pickYearView(m.id);
     el.innerHTML = `<div class="modal" data-action="backdrop"><div class="dialog">${body}</div></div>`;
     this._fillImages(el);
   }
@@ -1144,6 +1145,26 @@ class OdlingsplanCard extends HTMLElement {
         <button class="btn" data-action="close">Avbryt</button>
         <button class="btn primary" data-action="seed-save">Spara</button>
       </div>`;
+  }
+
+  _pickYearView(id) {
+    const x = (this._data.seeds || []).find((y) => y.id === id);
+    if (!x) return "";
+    const now = new Date();
+    // From August the coming season is usually next year.
+    const suggested = now.getMonth() >= 7 ? now.getFullYear() + 1 : now.getFullYear();
+    const years = [now.getFullYear() - 1, now.getFullYear(), now.getFullYear() + 1, now.getFullYear() + 2];
+    return `<h2>Odla ${esc(this._seedLabel(x))}</h2>
+      <p>Vilket år ska den odlas?</p>
+      <div class="inline">${years
+        .map(
+          (y) => `<button class="btn ${y === suggested ? "primary" : ""}" data-action="seed-plant-year" data-id="${id}" data-year="${y}">${y}</button>`
+        )
+        .join("")}</div>
+      <div class="inline"><span class="variety">Annat år:</span>
+        <input id="pick-year" type="number" min="1900" max="3000" style="width:100px" value="${suggested}">
+        <button class="btn" data-action="seed-plant-year" data-id="${id}">Välj</button></div>
+      <div class="footer"><button class="btn" data-action="close">Avbryt</button></div>`;
   }
 
   _logView(id) {
@@ -1528,7 +1549,12 @@ class OdlingsplanCard extends HTMLElement {
         this._openSeed = this._openSeed === id ? null : id;
         this._render();
         break;
-      case "seed-plant": {
+      case "seed-plant":
+        this._openModal({ type: "pick-year", id });
+        break;
+      case "seed-plant-year": {
+        const year = Number(el.dataset.year || this.shadowRoot.querySelector("#pick-year")?.value);
+        if (!year || year < 1900 || year > 3000) return;
         const x = (this._data.seeds || []).find((y) => y.id === id);
         this._openModal({
           type: "edit",
@@ -1542,7 +1568,7 @@ class OdlingsplanCard extends HTMLElement {
             self_pollinating: x.self_pollinating,
             status: "planned",
             purchase_status: "to_buy",
-            year: this._year,
+            year,
           },
         });
         break;
