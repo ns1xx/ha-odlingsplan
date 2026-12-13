@@ -11,7 +11,7 @@ En odlingsplan och kalender för trädgården, direkt i Home Assistant.
 - **Bilder** per planta, sparade med datum i `/media/odlingsplan/<planta>/`, och en knapp som gör en **timelapse** (mp4).
 - **Säsonger**: varje planta hör till ett år. Byt år överst, och tryck "Odla igen <nästa år>" för att planera samma planta nästa säsong.
 - **Mängd och skörd**: hur mycket du odlar (t.ex. 12 plantor, 3 m², 2 rader) och hur mycket du skördade (t.ex. 4,5 kg).
-- **Historik**: tabell per år med vad som odlades var, hur mycket och total skörd.
+- **Historik**: allt du odlat, med mängd, skörd, "Hur gick det?" (från plantor och fröbankens årsanteckningar) och lagring. Sortera på år, gröda, sort, kategori, plats, betyg, skörd eller lagring, och filtrera på år, kategori, plats, betyg och fritext.
 - **Fröbank**: beskriv varje sort en gång, med såanvisning, försådd eller direktsådd, såtid, avstånd, groningstid och utvecklingstid. Välj sorten när du lägger till en planta, så fylls uppgifterna i och väntad uppkomst och skörd räknas ut. Fröbanken kan sorteras (kategori, gröda, sort, försådd/direktsådd, groningstid, utvecklingstid, senaste betyg, senast odlad, butik) och filtreras med sök. Under **📈 Hur gick det?** skriver du betyg och anteckningar för varje år, och där syns också resultat och lagring från plantor av sorten.
 - **Händelselogg** (📝) per planta: sådd, uppkomst, omplantering, utplantering, ogräsrensning, gödsling, skörd och annat, med datum och anteckning. Sådd, uppkomst, utplantering och skörd fyller i datumen och flyttar statusen framåt. Allt syns i kalendern.
 - **Sådd var** och **Odlingsplats** är olika fält, så du kan så inomhus innan du bestämt bädd.

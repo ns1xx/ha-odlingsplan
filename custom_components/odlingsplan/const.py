@@ -4,7 +4,7 @@ from __future__ import annotations
 
 DOMAIN = "odlingsplan"
 NAME = "Odlingsplan"
-VERSION = "0.3.3"
+VERSION = "0.4.0"
 
 STORAGE_KEY = DOMAIN
 STORAGE_VERSION = 1

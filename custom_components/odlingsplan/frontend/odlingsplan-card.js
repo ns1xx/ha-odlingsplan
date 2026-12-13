@@ -1,6 +1,6 @@
 /* Odlingsplan: card and sidebar panel for Home Assistant. No build step needed. */
 
-const VERSION = "0.3.3";
+const VERSION = "0.4.0";
 
 const STATUS = {
   planned: "Planerad",
@@ -53,6 +53,17 @@ const SEED_SORTS = {
   grown: { label: "Senast odlad", cmp: (a, b, c) => cmpNum(c.lastGrown(a) || null, c.lastGrown(b) || null, true) },
   shop: { label: "Butik", cmp: (a, b) => cmpText(a.shop || "~", b.shop || "~") },
   created: { label: "Senast tillagd", cmp: (a, b) => cmpText(b.created, a.created) },
+};
+const HIST_SORTS = {
+  year_desc: { label: "År, nyast först", cmp: (a, b) => b.year - a.year },
+  year_asc: { label: "År, äldst först", cmp: (a, b) => a.year - b.year },
+  name: { label: "Gröda A–Ö", cmp: (a, b) => cmpText(a.name, b.name) || b.year - a.year },
+  variety: { label: "Sort A–Ö", cmp: (a, b) => cmpText(a.variety || "~", b.variety || "~") || b.year - a.year },
+  category: { label: "Kategori", cmp: (a, b) => cmpText(a.category || "~", b.category || "~") || b.year - a.year },
+  location: { label: "Plats", cmp: (a, b) => cmpText(a.location || "~", b.location || "~") || b.year - a.year },
+  rating: { label: "Betyg, bäst först", cmp: (a, b) => cmpNum(a.rating, b.rating, true) },
+  harvest: { label: "Skörd, störst först", cmp: (a, b) => cmpNum(a.harvest, b.harvest, true) },
+  storage: { label: "Lagring, bäst först", cmp: (a, b) => cmpNum(a.storageRating, b.storageRating, true) },
 };
 const QTY_UNITS = ["st", "plantor", "m²", "m", "rader", "frön"];
 const HARVEST_UNITS = ["kg", "g", "st", "liter", "knippen"];
@@ -165,7 +176,7 @@ const STYLE = `
   .yearbar { display: flex; align-items: center; gap: 8px; margin-bottom: 8px; }
   .yearbar select { flex: none; }
   table { width: 100%; border-collapse: collapse; font-size: 14px; table-layout: fixed; }
-  table.hist th:first-child { width: 26%; } table.hist th:last-child { width: 44px; }
+  table.hist th:last-child { width: 44px; }
   .btn[disabled] { opacity: .4; cursor: default; }
   th, td { text-align: left; padding: 6px 8px; border-bottom: 1px solid var(--divider-color); vertical-align: top; }
   th { color: var(--secondary-text-color); font-weight: 500; }
@@ -195,6 +206,7 @@ class OdlingsplanCard extends HTMLElement {
     this._signed = {};
     this._busy = false;
     this._year = thisYear();
+    this._histFilter = { q: "", sort: "year_desc", year: "", category: "", location: "", rating: "" };
     this._seedFilter = { q: "", sort: "category", category: "", method: "" };
     this._mapId = null;
     this._area = null; // selected area id on the map
@@ -353,7 +365,7 @@ class OdlingsplanCard extends HTMLElement {
       ${["plants", "map"].includes(this._tab) ? this._yearBar() : ""}
       <div id="content">${this._renderTab()}</div>`;
     this._fillImages(main);
-    const q = main.querySelector("#q") || main.querySelector("#seed-q");
+    const q = main.querySelector("#q") || main.querySelector("#seed-q") || main.querySelector("#hist-q");
     if (q && this._focusSearch) {
       q.focus();
       q.setSelectionRange(q.value.length, q.value.length);
@@ -660,34 +672,135 @@ class OdlingsplanCard extends HTMLElement {
     );
   }
 
+  _historyRows() {
+    const seeds = this._data.seeds || [];
+    const seedFor = (p) => {
+      if (p.variety_id) return seeds.find((x) => x.id === p.variety_id);
+      const lc = (v) => String(v || "").trim().toLowerCase();
+      return seeds.find((x) => lc(x.name) === lc(p.name) && lc(x.variety) === lc(p.variety));
+    };
+    const rows = [];
+    const covered = new Set();
+    for (const p of this._data.plants) {
+      const seed = seedFor(p);
+      const journal = seed ? (seed.journal || []).find((j) => j.year === p.year) : null;
+      if (seed) covered.add(`${seed.id}-${p.year}`);
+      rows.push({
+        key: p.id,
+        plant: p,
+        seed,
+        year: p.year,
+        name: p.name,
+        variety: p.variety,
+        category: p.category || seed?.category || "",
+        location: p.location || p.sow_location || "",
+        row: p.row,
+        quantity: qtyText(p),
+        harvest: p.harvest_amount,
+        harvestText: harvestText(p),
+        harvestUnit: p.harvest_unit,
+        rating: p.result_rating || journal?.rating || null,
+        notes: [p.result_notes, journal?.notes].filter(Boolean),
+        storageRating: p.storage_rating,
+        storageText: [p.storage_months != null ? num(p.storage_months) + " mån" : "", p.storage_notes].filter(Boolean).join(" · "),
+        status: p.status,
+      });
+    }
+    for (const x of seeds) {
+      for (const j of x.journal || []) {
+        if (covered.has(`${x.id}-${j.year}`)) continue;
+        rows.push({
+          key: `${x.id}-${j.year}`,
+          seed: x,
+          year: j.year,
+          name: x.name,
+          variety: x.variety,
+          category: x.category || "",
+          location: "",
+          quantity: "",
+          harvest: null,
+          harvestText: "",
+          rating: j.rating || null,
+          notes: [j.notes].filter(Boolean),
+          storageRating: null,
+          storageText: "",
+          status: null,
+        });
+      }
+    }
+    return rows;
+  }
+
   _renderHistory() {
-    const years = [...new Set(this._data.plants.map((p) => p.year))].sort((a, b) => b - a);
-    if (!years.length) return `<div class="empty">Ingen historik än.</div>`;
-    return years
-      .map((y) => {
-        const plants = this._data.plants
-          .filter((p) => p.year === y)
-          .sort((a, b) => (a.location || "~").localeCompare(b.location || "~") || a.name.localeCompare(b.name));
-        const totals = {};
-        for (const p of plants) {
-          if (p.harvest_amount != null) totals[p.harvest_unit || ""] = (totals[p.harvest_unit || ""] || 0) + p.harvest_amount;
+    const all = this._historyRows();
+    if (!all.length) return `<div class="empty">Ingen historik än.</div>`;
+    const f = this._histFilter;
+    const years = [...new Set(all.map((r) => r.year))].sort((a, b) => b - a);
+    const categories = [...new Set(all.map((r) => r.category).filter(Boolean))].sort((a, b) => a.localeCompare(b, "sv"));
+    const locations = [...new Set(all.map((r) => r.location).filter(Boolean))].sort((a, b) => a.localeCompare(b, "sv"));
+    const rows = all
+      .filter((r) => {
+        if (f.year && String(r.year) !== f.year) return false;
+        if (f.category && r.category !== f.category) return false;
+        if (f.location && r.location !== f.location) return false;
+        if (f.rating && !(r.rating >= Number(f.rating))) return false;
+        if (f.q) {
+          const hay = [r.name, r.variety, r.category, r.location, ...r.notes, r.storageText].join(" ").toLowerCase();
+          if (!hay.includes(f.q.toLowerCase())) return false;
         }
-        const totalText = Object.entries(totals)
-          .map(([u, v]) => `${num(Math.round(v * 100) / 100)} ${u}`)
-          .join(", ");
-        return `<div class="group">${y} · ${plants.length} plantor${totalText ? ` · skörd ${esc(totalText)}` : ""}</div>
-          <table class="hist"><thead><tr><th>Planta</th><th>Plats</th><th>Mängd</th><th>Skörd</th><th>Resultat</th><th>Lagring</th><th></th></tr></thead><tbody>
-          ${plants
-            .map(
-              (p) => `<tr><td>${esc(p.name)} ${p.variety ? `<span class="variety">${esc(p.variety)}</span>` : ""}</td>
-              <td>${esc(p.location)}${p.row ? ", rad " + esc(p.row) : ""}</td><td>${esc(qtyText(p))}</td><td>${esc(harvestText(p))}</td>
-              <td>${stars(p.result_rating)}${p.result_notes ? `<br><span class="variety">${esc(p.result_notes)}</span>` : ""}</td>
-              <td>${stars(p.storage_rating)}${p.storage_months != null ? " " + num(p.storage_months) + " mån" : ""}${p.storage_notes ? `<br><span class="variety">${esc(p.storage_notes)}</span>` : ""}</td>
-              <td><button class="icon" title="Redigera" data-action="edit" data-id="${p.id}">✏️</button></td></tr>`
-            )
-            .join("")}</tbody></table>`;
+        return true;
       })
-      .join("");
+      .sort((a, b) => (HIST_SORTS[f.sort] || HIST_SORTS.year_desc).cmp(a, b) || cmpText(a.name, b.name) || cmpText(a.variety, b.variety));
+    let html = `<div class="filters">
+      <input id="hist-q" type="search" placeholder="Sök gröda, sort, anteckning…" value="${esc(f.q)}">
+      <select data-hist-filter="sort">${Object.entries(HIST_SORTS)
+        .map(([k, v]) => `<option value="${k}" ${f.sort === k ? "selected" : ""}>Sortera: ${v.label}</option>`)
+        .join("")}</select>
+      <select data-hist-filter="year"><option value="">Alla år</option>${years
+        .map((y) => `<option value="${y}" ${f.year === String(y) ? "selected" : ""}>${y}</option>`)
+        .join("")}</select>
+      <select data-hist-filter="category">${this._options(categories, f.category, "Alla kategorier")}</select>
+      <select data-hist-filter="location">${this._options(locations, f.location, "Alla platser")}</select>
+      <select data-hist-filter="rating"><option value="">Alla betyg</option>${[5, 4, 3, 2, 1]
+        .map((n) => `<option value="${n}" ${f.rating === String(n) ? "selected" : ""}>${stars(n)}${n < 5 ? " eller bättre" : ""}</option>`)
+        .join("")}</select>
+    </div>
+    <div class="variety" style="margin-bottom:8px">${rows.length} av ${all.length} rader</div>`;
+    if (!rows.length) return html + `<div class="empty">Inget matchar.</div>`;
+    const grouped = f.sort === "year_desc" || f.sort === "year_asc";
+    const table = (list) => `<table class="hist"><thead><tr>
+        ${grouped ? "" : "<th style='width:52px'>År</th>"}<th>Gröda / sort</th><th>Plats</th><th>Mängd</th><th>Skörd</th><th>Hur gick det?</th><th>Lagring</th><th></th>
+      </tr></thead><tbody>${list
+        .map(
+          (r) => `<tr>
+          ${grouped ? "" : `<td>${r.year}</td>`}
+          <td>${esc(r.name)} ${r.variety ? `<span class="variety">${esc(r.variety)}</span>` : ""}${r.category ? `<br><span class="variety" style="font-size:12px">${esc(r.category)}</span>` : ""}</td>
+          <td>${esc(r.location)}${r.row ? ", rad " + esc(r.row) : ""}</td>
+          <td>${esc(r.quantity)}</td>
+          <td>${esc(r.harvestText)}</td>
+          <td>${stars(r.rating)}${r.notes.map((n) => `<br><span class="variety">${esc(n)}</span>`).join("")}</td>
+          <td>${stars(r.storageRating)}${r.storageText ? `<br><span class="variety">${esc(r.storageText)}</span>` : ""}</td>
+          <td>${
+            r.plant
+              ? `<button class="icon" title="Redigera plantan" data-action="edit" data-id="${r.plant.id}">✏️</button>`
+              : `<button class="icon" title="Öppna i fröbanken" data-action="open-seed" data-id="${r.seed.id}">🌰</button>`
+          }</td></tr>`
+        )
+        .join("")}</tbody></table>`;
+    if (!grouped) return html + table(rows);
+    const order = [...new Set(rows.map((r) => r.year))];
+    return (
+      html +
+      order
+        .map((y) => {
+          const list = rows.filter((r) => r.year === y);
+          const totals = {};
+          for (const r of list) if (r.harvest != null) totals[r.harvestUnit || ""] = (totals[r.harvestUnit || ""] || 0) + r.harvest;
+          const totalText = Object.entries(totals).map(([u, v]) => `${num(Math.round(v * 100) / 100)} ${u}`).join(", ");
+          return `<div class="group">${y} · ${list.length} rader${totalText ? ` · skörd ${esc(totalText)}` : ""}</div>${table(list)}`;
+        })
+        .join("")
+    );
   }
 
   // ------------------------------------------------------------ map
@@ -1091,6 +1204,12 @@ class OdlingsplanCard extends HTMLElement {
       this._draw.location = e.target.value;
       return;
     }
+    if (e.target.id === "hist-q") {
+      this._histFilter.q = e.target.value;
+      this._focusSearch = true;
+      this._render();
+      return;
+    }
     if (e.target.id === "seed-q") {
       this._seedFilter.q = e.target.value;
       this._focusSearch = true;
@@ -1106,6 +1225,11 @@ class OdlingsplanCard extends HTMLElement {
 
   async _onChange(e) {
     const t = e.target;
+    if (t.dataset.histFilter) {
+      this._histFilter[t.dataset.histFilter] = t.value;
+      this._render();
+      return;
+    }
     if (t.dataset.seedFilter) {
       this._seedFilter[t.dataset.seedFilter] = t.value;
       this._render();
@@ -1300,6 +1424,12 @@ class OdlingsplanCard extends HTMLElement {
         break;
       }
       case "menu":
+        break;
+      case "open-seed":
+        this._tab = "seeds";
+        this._openSeed = id;
+        this._seedFilter = { ...this._seedFilter, q: "", category: "", method: "" };
+        this._render();
         break;
       case "flash-close":
         this._flash = null;
