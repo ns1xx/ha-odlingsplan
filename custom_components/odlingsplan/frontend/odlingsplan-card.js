@@ -1,6 +1,6 @@
 /* Odlingsplan: card and sidebar panel for Home Assistant. No build step needed. */
 
-const VERSION = "0.4.0";
+const VERSION = "0.4.1";
 
 const STATUS = {
   planned: "Planerad",
@@ -53,6 +53,21 @@ const SEED_SORTS = {
   grown: { label: "Senast odlad", cmp: (a, b, c) => cmpNum(c.lastGrown(a) || null, c.lastGrown(b) || null, true) },
   shop: { label: "Butik", cmp: (a, b) => cmpText(a.shop || "~", b.shop || "~") },
   created: { label: "Senast tillagd", cmp: (a, b) => cmpText(b.created, a.created) },
+};
+// First couple of sentences of a note, and the rest (shown on "Visa mer").
+const splitPreview = (text, sentences = 2, maxChars = 160) => {
+  const parts = String(text || "").trim().split(/(?<=[.!?])\s+|\n+/).filter(Boolean);
+  let preview = "";
+  let i = 0;
+  while (i < parts.length && i < sentences && (preview.length === 0 || preview.length + parts[i].length <= maxChars)) {
+    preview += (preview ? " " : "") + parts[i];
+    i++;
+  }
+  if (preview.length > maxChars + 60) {
+    const cut = preview.lastIndexOf(" ", maxChars);
+    return [preview.slice(0, cut > 0 ? cut : maxChars), (preview.slice(cut > 0 ? cut + 1 : maxChars) + " " + parts.slice(i).join(" ")).trim()];
+  }
+  return [preview, parts.slice(i).join(" ")];
 };
 const HIST_SORTS = {
   year_desc: { label: "År, nyast först", cmp: (a, b) => b.year - a.year },
@@ -173,6 +188,16 @@ const STYLE = `
   .error { color: var(--error-color); margin: 8px 0; }
   .banner { background: var(--warning-color, #ffa600); color: #000; padding: 10px 12px; border-radius: 8px; margin-bottom: 12px;
     display: flex; align-items: center; gap: 8px; justify-content: space-between; }
+  .hist-item { padding: 10px 12px; border-radius: 10px; background: var(--secondary-background-color); margin-bottom: 8px; }
+  .hist-head { display: flex; justify-content: space-between; align-items: flex-start; gap: 8px; }
+  .hist-head .variety { margin-left: 4px; }
+  .hist-head .chip { margin-left: 6px; vertical-align: middle; }
+  .hist-right { display: flex; align-items: center; gap: 4px; flex: none; }
+  .stars { color: var(--warning-color, #f4b400); letter-spacing: 1px; white-space: nowrap; }
+  .hist-meta { font-size: 13px; margin-top: 4px; }
+  .hist-notes { margin-top: 6px; white-space: pre-line; line-height: 1.45; }
+  .hist-rest { margin-top: 4px; }
+  button.link { background: none; border: none; padding: 2px 0; color: var(--primary-color); cursor: pointer; font: inherit; font-size: 13px; }
   .yearbar { display: flex; align-items: center; gap: 8px; margin-bottom: 8px; }
   .yearbar select { flex: none; }
   table { width: 100%; border-collapse: collapse; font-size: 14px; table-layout: fixed; }
@@ -768,25 +793,36 @@ class OdlingsplanCard extends HTMLElement {
     <div class="variety" style="margin-bottom:8px">${rows.length} av ${all.length} rader</div>`;
     if (!rows.length) return html + `<div class="empty">Inget matchar.</div>`;
     const grouped = f.sort === "year_desc" || f.sort === "year_asc";
-    const table = (list) => `<table class="hist"><thead><tr>
-        ${grouped ? "" : "<th style='width:52px'>År</th>"}<th>Gröda / sort</th><th>Plats</th><th>Mängd</th><th>Skörd</th><th>Hur gick det?</th><th>Lagring</th><th></th>
-      </tr></thead><tbody>${list
-        .map(
-          (r) => `<tr>
-          ${grouped ? "" : `<td>${r.year}</td>`}
-          <td>${esc(r.name)} ${r.variety ? `<span class="variety">${esc(r.variety)}</span>` : ""}${r.category ? `<br><span class="variety" style="font-size:12px">${esc(r.category)}</span>` : ""}</td>
-          <td>${esc(r.location)}${r.row ? ", rad " + esc(r.row) : ""}</td>
-          <td>${esc(r.quantity)}</td>
-          <td>${esc(r.harvestText)}</td>
-          <td>${stars(r.rating)}${r.notes.map((n) => `<br><span class="variety">${esc(n)}</span>`).join("")}</td>
-          <td>${stars(r.storageRating)}${r.storageText ? `<br><span class="variety">${esc(r.storageText)}</span>` : ""}</td>
-          <td>${
-            r.plant
-              ? `<button class="icon" title="Redigera plantan" data-action="edit" data-id="${r.plant.id}">✏️</button>`
-              : `<button class="icon" title="Öppna i fröbanken" data-action="open-seed" data-id="${r.seed.id}">🌰</button>`
-          }</td></tr>`
-        )
-        .join("")}</tbody></table>`;
+    const table = (list) =>
+      list
+        .map((r) => {
+          const meta = [
+            r.location ? `📍 ${esc(r.location)}${r.row ? ", rad " + esc(r.row) : ""}` : "",
+            r.quantity ? `Mängd ${esc(r.quantity)}` : "",
+            r.harvestText ? `🧺 ${esc(r.harvestText)}` : "",
+            r.storageRating || r.storageText ? `Lagring ${stars(r.storageRating)} ${esc(r.storageText)}` : "",
+          ].filter(Boolean);
+          const text = r.notes.join("\n\n");
+          const [preview, rest] = splitPreview(text);
+          const open = this._expanded?.has(r.key);
+          return `<div class="hist-item">
+            <div class="hist-head">
+              <div>${grouped ? "" : `<b>${r.year}</b> · `}<span class="name">${esc(r.name)}</span>
+                ${r.variety ? `<span class="variety">${esc(r.variety)}</span>` : ""}
+                ${r.category ? `<span class="chip">${esc(r.category)}</span>` : ""}</div>
+              <div class="hist-right">${r.rating ? `<span class="stars" title="${r.rating} av 5">${stars(r.rating)}</span>` : ""}
+                ${
+                  r.plant
+                    ? `<button class="icon" title="Redigera plantan" data-action="edit" data-id="${r.plant.id}">✏️</button>`
+                    : `<button class="icon" title="Öppna i fröbanken" data-action="open-seed" data-id="${r.seed.id}">🌰</button>`
+                }</div>
+            </div>
+            ${meta.length ? `<div class="variety hist-meta">${meta.join(" · ")}</div>` : ""}
+            ${text ? `<div class="hist-notes">${esc(preview)}${rest && !open && !/[.!?]$/.test(preview) ? "…" : ""}${rest && open ? `<div class="hist-rest">${esc(rest)}</div>` : ""}</div>
+              ${rest ? `<button class="link" data-action="hist-more" data-id="${esc(r.key)}">${open ? "▴ Visa mindre" : "▾ Visa mer"}</button>` : ""}` : ""}
+          </div>`;
+        })
+        .join("");
     if (!grouped) return html + table(rows);
     const order = [...new Set(rows.map((r) => r.year))];
     return (
@@ -1424,6 +1460,12 @@ class OdlingsplanCard extends HTMLElement {
         break;
       }
       case "menu":
+        break;
+      case "hist-more":
+        this._expanded = this._expanded || new Set();
+        if (this._expanded.has(id)) this._expanded.delete(id);
+        else this._expanded.add(id);
+        this._render();
         break;
       case "open-seed":
         this._tab = "seeds";
