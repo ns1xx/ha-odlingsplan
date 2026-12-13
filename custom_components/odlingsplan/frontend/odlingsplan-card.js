@@ -1,6 +1,6 @@
 /* Odlingsplan: card and sidebar panel for Home Assistant. No build step needed. */
 
-const VERSION = "0.3.1";
+const VERSION = "0.3.2";
 
 const STATUS = {
   planned: "Planerad",
@@ -34,6 +34,25 @@ const EVENTS = {
   fertilized: "Gödsling",
   harvested: "Skörd",
   other: "Annat",
+};
+const cmpText = (a, b) => String(a || "").localeCompare(String(b || ""), "sv", { sensitivity: "base" });
+// Empty values go last whatever the direction.
+const cmpNum = (a, b, desc = false) =>
+  a == null && b == null ? 0 : a == null ? 1 : b == null ? -1 : desc ? b - a : a - b;
+const SEED_SORTS = {
+  category: { label: "Kategori", cmp: (a, b) => cmpText(a.category || "~", b.category || "~") },
+  name: { label: "Gröda A–Ö", cmp: (a, b) => cmpText(a.name, b.name) },
+  variety: { label: "Sort A–Ö", cmp: (a, b) => cmpText(a.variety || "~", b.variety || "~") },
+  method: { label: "Försådd/direktsådd", cmp: (a, b) => cmpText(a.sowing_method || "~", b.sowing_method || "~") },
+  germination: {
+    label: "Groningstid",
+    cmp: (a, b) => cmpNum(a.germination_days_min ?? a.germination_days_max, b.germination_days_min ?? b.germination_days_max),
+  },
+  maturity: { label: "Utvecklingstid", cmp: (a, b) => cmpNum(a.days_to_maturity, b.days_to_maturity) },
+  rating: { label: "Senaste betyg", cmp: (a, b, c) => cmpNum(c.lastRating(a), c.lastRating(b), true) },
+  grown: { label: "Senast odlad", cmp: (a, b, c) => cmpNum(c.lastGrown(a) || null, c.lastGrown(b) || null, true) },
+  shop: { label: "Butik", cmp: (a, b) => cmpText(a.shop || "~", b.shop || "~") },
+  created: { label: "Senast tillagd", cmp: (a, b) => cmpText(b.created, a.created) },
 };
 const QTY_UNITS = ["st", "plantor", "m²", "m", "rader", "frön"];
 const HARVEST_UNITS = ["kg", "g", "st", "liter", "knippen"];
@@ -174,6 +193,7 @@ class OdlingsplanCard extends HTMLElement {
     this._signed = {};
     this._busy = false;
     this._year = thisYear();
+    this._seedFilter = { q: "", sort: "category", category: "", method: "" };
     this._mapId = null;
     this._area = null; // selected area id on the map
     this._draw = null; // {points: [], location: "", step: "points"|"name"}
@@ -308,7 +328,7 @@ class OdlingsplanCard extends HTMLElement {
       ${["plants", "map"].includes(this._tab) ? this._yearBar() : ""}
       <div id="content">${this._renderTab()}</div>`;
     this._fillImages(main);
-    const q = main.querySelector("#q");
+    const q = main.querySelector("#q") || main.querySelector("#seed-q");
     if (q && this._focusSearch) {
       q.focus();
       q.setSelectionRange(q.value.length, q.value.length);
@@ -494,18 +514,60 @@ class OdlingsplanCard extends HTMLElement {
   }
 
   _renderSeeds() {
-    const seeds = this._data.seeds || [];
-    let html = `<div class="row"><span>${seeds.length} sorter</span>
+    const all = this._data.seeds || [];
+    const f = this._seedFilter;
+    let html = `<div class="row"><span>${all.length} sorter</span>
       <button class="btn primary" data-action="seed-new">+ Ny sort</button></div>`;
-    if (!seeds.length) {
+    if (!all.length) {
       return html + `<div class="empty">Fröbanken är tom. Lägg in dina sorter med såanvisning, groningstid och utvecklingstid, så fylls uppgifterna i när du lägger till plantor.</div>`;
     }
+    const categories = [...new Set(all.map((x) => x.category).filter(Boolean))].sort((a, b) => a.localeCompare(b, "sv"));
+    html += `<div class="filters">
+      <input id="seed-q" type="search" placeholder="Sök sort, gröda, anteckning…" value="${esc(f.q)}">
+      <select data-seed-filter="sort">${Object.entries(SEED_SORTS)
+        .map(([k, v]) => `<option value="${k}" ${f.sort === k ? "selected" : ""}>Sortera: ${v.label}</option>`)
+        .join("")}</select>
+      <select data-seed-filter="category">${this._options(categories, f.category, "Alla kategorier")}</select>
+      <select data-seed-filter="method">
+        <option value="">Försådd och direktsådd</option>
+        ${Object.entries(SOWING).map(([k, v]) => `<option value="${k}" ${f.method === k ? "selected" : ""}>${v}</option>`).join("")}
+      </select>
+    </div>`;
+    const lastRating = (x) => {
+      const ratings = [
+        ...(x.journal || []).filter((j) => j.rating).map((j) => [j.year, j.rating]),
+        ...this._seedPlants(x).filter((p) => p.result_rating).map((p) => [p.year, p.result_rating]),
+      ].sort((a, b) => b[0] - a[0]);
+      return ratings.length ? ratings[0][1] : null;
+    };
+    const lastGrown = (x) => Math.max(0, ...this._seedPlants(x).map((p) => p.year), ...(x.journal || []).map((j) => j.year));
+    const ctx = { lastRating, lastGrown };
+    const seeds = all
+      .filter((x) => {
+        if (f.category && x.category !== f.category) return false;
+        if (f.method && x.sowing_method !== f.method) return false;
+        if (f.q) {
+          const hay = [x.name, x.variety, x.category, x.notes, x.sowing_instructions, x.sow_period, x.shop,
+            ...(x.journal || []).map((j) => j.notes)].join(" ").toLowerCase();
+          if (!hay.includes(f.q.toLowerCase())) return false;
+        }
+        return true;
+      })
+      .sort((a, b) => {
+        const sort = SEED_SORTS[f.sort] || SEED_SORTS.category;
+        return sort.cmp(a, b, ctx) || cmpText(a.name, b.name) || cmpText(a.variety, b.variety);
+      });
+    if (seeds.length < all.length) html = html.replace(`<span>${all.length} sorter</span>`, `<span>${seeds.length} av ${all.length} sorter</span>`);
+    if (!seeds.length) return html + `<div class="empty">Inga sorter matchar.</div>`;
+    const grouped = f.sort === "category";
     let group = null;
     for (const x of seeds) {
-      const g = x.category || "Utan kategori";
-      if (g !== group) {
-        html += `<div class="group">${esc(g)}</div>`;
-        group = g;
+      if (grouped) {
+        const g = x.category || "Utan kategori";
+        if (g !== group) {
+          html += `<div class="group">${esc(g)}</div>`;
+          group = g;
+        }
       }
       const grown = this._seedPlants(x);
       const open = this._openSeed === x.id;
@@ -1004,6 +1066,12 @@ class OdlingsplanCard extends HTMLElement {
       this._draw.location = e.target.value;
       return;
     }
+    if (e.target.id === "seed-q") {
+      this._seedFilter.q = e.target.value;
+      this._focusSearch = true;
+      this._render();
+      return;
+    }
     if (e.target.id === "q") {
       this._filter.q = e.target.value;
       this._focusSearch = true;
@@ -1013,6 +1081,11 @@ class OdlingsplanCard extends HTMLElement {
 
   async _onChange(e) {
     const t = e.target;
+    if (t.dataset.seedFilter) {
+      this._seedFilter[t.dataset.seedFilter] = t.value;
+      this._render();
+      return;
+    }
     if (t.dataset.filter) {
       this._filter[t.dataset.filter] = t.value;
       this._render();
