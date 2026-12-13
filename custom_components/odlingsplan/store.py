@@ -23,6 +23,7 @@ from .const import (
     STATUSES,
     STORAGE_KEY,
     STORAGE_VERSION,
+    VERSION,
 )
 
 _LOGGER = logging.getLogger(__name__)
@@ -339,6 +340,7 @@ class OdlingsplanStore:
             key=lambda s: (s.get("category") or "~", s["name"].lower(), s["variety"].lower()),
         )
         return {
+            "version": VERSION,
             "plants": plants,
             "settings": self.settings,
             "maps": self.maps,

@@ -1,6 +1,6 @@
 /* Odlingsplan: card and sidebar panel for Home Assistant. No build step needed. */
 
-const VERSION = "0.3.2";
+const VERSION = "0.3.3";
 
 const STATUS = {
   planned: "Planerad",
@@ -160,6 +160,8 @@ const STYLE = `
   .shop-item input { width: 20px; height: 20px; }
   .done { text-decoration: line-through; color: var(--secondary-text-color); }
   .error { color: var(--error-color); margin: 8px 0; }
+  .banner { background: var(--warning-color, #ffa600); color: #000; padding: 10px 12px; border-radius: 8px; margin-bottom: 12px;
+    display: flex; align-items: center; gap: 8px; justify-content: space-between; }
   .yearbar { display: flex; align-items: center; gap: 8px; margin-bottom: 8px; }
   .yearbar select { flex: none; }
   table { width: 100%; border-collapse: collapse; font-size: 14px; table-layout: fixed; }
@@ -255,9 +257,25 @@ class OdlingsplanCard extends HTMLElement {
     try {
       return await this._hass.callWS(msg);
     } catch (err) {
-      alertLike(this, err.message || String(err));
+      let text = err.message || err.code || String(err);
+      if (err.code === "unknown_command") {
+        text = "Home Assistant kör en äldre version av Odlingsplan. Starta om Home Assistant och ladda om sidan.";
+      }
+      this._flash = { error: true, text };
+      this._render();
+      alertLike(this, text);
       throw err;
     }
+  }
+
+  _showSaved(key) {
+    this._saved = key;
+    this._render();
+    clearTimeout(this._savedTimer);
+    this._savedTimer = setTimeout(() => {
+      this._saved = null;
+      this._render();
+    }, 2500);
   }
 
   _plant(id) {
@@ -297,8 +315,8 @@ class OdlingsplanCard extends HTMLElement {
         ${isPanel ? `<div class="toolbar"><button class="icon" id="menu" title="Meny">☰</button><span>Odlingsplan</span></div>` : ""}
         ${isPanel ? `<div class="wrap"><div id="main"></div></div>` : `<ha-card><div class="wrap"><div id="main"></div></div></ha-card>`}
         <div id="modal"></div>`;
-      this.shadowRoot.addEventListener("click", (e) => this._onClick(e));
-      this.shadowRoot.addEventListener("change", (e) => this._onChange(e));
+      this.shadowRoot.addEventListener("click", (e) => this._onClick(e).catch(() => {}));
+      this.shadowRoot.addEventListener("change", (e) => this._onChange(e).catch(() => {}));
       this.shadowRoot.addEventListener("input", (e) => this._onInput(e));
     }
     const menu = this.shadowRoot.querySelector("#menu");
@@ -316,7 +334,14 @@ class OdlingsplanCard extends HTMLElement {
     const toBuy = this._data.plants.filter((p) => p.purchase_status === "to_buy").length;
     const badges = { water: due, buy: toBuy };
     const title = this._config.title && !this.hasAttribute("panel") ? `<h1>${esc(this._config.title)}</h1>` : "";
-    main.innerHTML = `${title}
+    const stale =
+      this._data.version !== VERSION
+        ? `<div class="banner">Sidan har version ${VERSION} av Odlingsplan men Home Assistant kör ${esc(this._data.version || "en äldre version")}. Starta om Home Assistant (Inställningar → System → Starta om) och ladda sedan om sidan, annars sparas inte allt.</div>`
+        : "";
+    const flash = this._flash
+      ? `<div class="banner">${esc(this._flash.text)} <button class="icon" data-action="flash-close" title="Stäng">✕</button></div>`
+      : "";
+    main.innerHTML = `${title}${stale}${flash}
       <div class="tabs">${Object.entries(TABS)
         .map(
           ([k, v]) =>
@@ -625,7 +650,7 @@ class OdlingsplanCard extends HTMLElement {
                 .map(([k, v]) => `<option value="${k}" ${String(entry.rating ?? "") === k ? "selected" : ""}>${v}</option>`)
                 .join("")}</select>
               <textarea rows="2" style="flex:1 1 220px" data-journal-notes="${x.id}-${y}" placeholder="Hur gick det ${y}? Groning, skörd, smak, lagring…">${esc(entry.notes)}</textarea>
-              <button class="btn primary" data-action="journal-save" data-id="${x.id}" data-year="${y}">Spara ${y}</button>
+              <button class="btn primary" data-action="journal-save" data-id="${x.id}" data-year="${y}">${this._saved === `${x.id}-${y}` ? "Sparat ✓" : `Spara ${y}`}</button>
             </div>`;
         })
         .join("") +
@@ -1276,6 +1301,10 @@ class OdlingsplanCard extends HTMLElement {
       }
       case "menu":
         break;
+      case "flash-close":
+        this._flash = null;
+        this._render();
+        break;
       case "log":
         this._openModal({ type: "log", id });
         break;
@@ -1312,6 +1341,7 @@ class OdlingsplanCard extends HTMLElement {
           rating: rating ? Number(rating) : null,
           notes,
         });
+        this._showSaved(key);
         break;
       }
       case "journal-add-year": {
